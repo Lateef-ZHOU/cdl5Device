@@ -23,7 +23,9 @@ Channels sampleChannels(std::index_sequence<I...>)
         using S = std::remove_const_t<typename decltype(C::spectrum)::element_type>;
         auto spectrum = std::make_unique<S>();
         std::fill(spectrum->begin(), spectrum->end(), 1.0);
-        return C(std::move(spectrum));
+        std::shared_ptr<const S> shared = std::move(spectrum);
+        auto radial = RadialWindCalculation::Calc(*shared);
+        return C{nullptr, shared, shared, std::move(radial.ws), std::move(radial.cnr)};
     };
     return std::make_shared<typename Channels::element_type>(channel.template operator()<std::tuple_element_t<I, typename Channels::element_type>>()...);
 }

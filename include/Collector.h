@@ -9,6 +9,7 @@
 #include <QByteArray>
 #include <QString>
 #include <DAQFamily/DAQCollector.h>
+#include <DAQFamily/RadialWind.h>
 #include "Cdl5Protocol.h"
 #include "Configuration.h"
 
@@ -82,20 +83,45 @@ static_assert(Cdl5MixedRange::count == Cdl5::MixedGateCount);
 using Cdl5SixFrame = Grid2D<Cdl5SixRange, Cdl5Frequency, Cdl5Wind>;
 using Cdl5ThirtyFrame = Grid2D<Cdl5ThirtyRange, Cdl5Frequency, Cdl5Wind>;
 using Cdl5MixedFrame = Grid2D<Cdl5MixedRange, Cdl5Frequency, Cdl5Wind>;
-using Cdl5SixChannel = DAQChannel<Cdl5SixRange, Cdl5Frequency, Cdl5Wind>;
-using Cdl5ThirtyChannel = DAQChannel<Cdl5ThirtyRange, Cdl5Frequency, Cdl5Wind>;
-using Cdl5MixedChannel = DAQChannel<Cdl5MixedRange, Cdl5Frequency, Cdl5Wind>;
+
+template<MappingLike Range>
+struct Cdl5Channel
+{
+    using RangeType = Range;
+    const char *name;
+    std::shared_ptr<const Grid2D<Range, Cdl5Frequency, Cdl5Wind>> spectrum;
+    std::shared_ptr<const Grid2D<Range, Cdl5Frequency, Cdl5Wind>> denoised;
+    [[nodiscard]] const std::shared_ptr<const Grid2D<Range, Cdl5Frequency, Cdl5Wind>> &displaySpectrum() const noexcept { return denoised; }
+    std::shared_ptr<const Array1D<Range>> radialWind;
+    std::shared_ptr<const Array1D<Range>> cnr;
+};
+
+template<MappingLike Range>
+[[nodiscard]] Cdl5Channel<Range> makeCdl5Channel(std::unique_ptr<Grid2D<Range, Cdl5Frequency, Cdl5Wind>> values,
+    std::unique_ptr<Grid2D<Range, Cdl5Frequency, Cdl5Wind>> denoisedValues, const char *name)
+{
+    auto radial = RadialWindCalculation::Calc(*denoisedValues);
+    return {name, std::move(values), std::move(denoisedValues), std::move(radial.ws), std::move(radial.cnr)};
+}
+
+using Cdl5SixChannel = Cdl5Channel<Cdl5SixRange>;
+using Cdl5ThirtyChannel = Cdl5Channel<Cdl5ThirtyRange>;
+using Cdl5MixedChannel = Cdl5Channel<Cdl5MixedRange>;
 
 // 线帧保持四个 FP32 槽。收齐后解出两个均匀通道和一个拼接通道。
 class Cdl5Collector final
-    : public TypedDAQCollector<Cdl5SixChannel, Cdl5ThirtyChannel, Cdl5MixedChannel>
+    : public DAQCollector
 {
 public:
+    using Frame = std::tuple<Cdl5SixChannel, Cdl5ThirtyChannel, Cdl5MixedChannel>;
+    [[nodiscard]] const Frame &channels() const noexcept { return *frame_; }
+    [[nodiscard]] bool settled() const override { return frame_.has_value(); }
+
     static constexpr qsizetype Points = Cdl5::Rows * Cdl5::Columns;
     static constexpr qsizetype FrameBytes = (Points + 1) * Cdl5::RecordBytes;
     // 族模板层按已校验的请求参数直接构造完整实例；看门狗重试以同一参数另造新斗。
     explicit Cdl5Collector(const DAQParameters &parameters)
-        : TypedDAQCollector(parameters) {}
+        : DAQCollector(parameters) {}
     int timeoutMs() const override { return (parameters.accumSec + 5) * 1000; }
     std::vector<std::vector<unsigned char>> buildStart() const override
     {
@@ -109,8 +135,10 @@ public:
     }
 
 private:
+    std::optional<Frame> frame_;
+    void onFeed(const Feed &item, const RxTime at) override { frame_ = assemble(item, at); }
 
-    std::optional<Frame> assemble(std::span<const unsigned char> bytes, RxTime at) override
+    std::optional<Frame> assemble(std::span<const unsigned char> bytes, RxTime at)
     {
         // DMA emits at most ChunkBytes; receive offload can coalesce several chunks.
         // Validate record alignment and remaining frame capacity, not the send chunk size.
@@ -180,9 +208,9 @@ private:
                 (*fifteenDenoised)[farIndex] = p60 - sixtyFloor[column];
             }
         }
-        return {Cdl5SixChannel(std::move(six), std::move(sixDenoised), "ADC0_6m"),
-                Cdl5ThirtyChannel(std::move(thirty), std::move(thirtyDenoised), "ADC0_30m"),
-                Cdl5MixedChannel(std::move(fifteen), std::move(fifteenDenoised), "ADC0_15m")};
+        return {makeCdl5Channel(std::move(six), std::move(sixDenoised), "ADC0_6m"),
+                makeCdl5Channel(std::move(thirty), std::move(thirtyDenoised), "ADC0_30m"),
+                makeCdl5Channel(std::move(fifteen), std::move(fifteenDenoised), "ADC0_15m")};
     }
 
     QByteArray raw_{FrameBytes, Qt::Uninitialized}; // 原样帧（含帧头记录）；解析后释放

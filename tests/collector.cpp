@@ -28,7 +28,24 @@ using PeakWind = LinearMapping<(Cdl5::FirstBin * Cdl5::BinMHz - Zero) / 1.29,
 template <double Zero>
 using PeakSpectrum = Grid2D<PeakRange, PeakFrequency, PeakWind<Zero>>;
 template <double Zero>
-using PeakChannel = DAQChannel<PeakRange, PeakFrequency, PeakWind<Zero>>;
+struct PeakChannel
+{
+    using RangeType = PeakRange;
+    const char *name;
+    std::shared_ptr<const PeakSpectrum<Zero>> spectrum;
+    std::shared_ptr<const PeakSpectrum<Zero>> denoised;
+    [[nodiscard]] const std::shared_ptr<const PeakSpectrum<Zero>> &displaySpectrum() const noexcept { return spectrum; }
+    std::shared_ptr<const Array1D<PeakRange>> radialWind;
+    std::shared_ptr<const Array1D<PeakRange>> cnr;
+};
+
+template <double Zero>
+[[nodiscard]] PeakChannel<Zero> makePeakChannel(std::unique_ptr<PeakSpectrum<Zero>> values)
+{
+    std::shared_ptr<const PeakSpectrum<Zero>> spectrum = std::move(values);
+    auto radial = RadialWindCalculation::Calc(*spectrum);
+    return {nullptr, spectrum, spectrum, std::move(radial.ws), std::move(radial.cnr)};
+}
 // 测试只借用数值区做逐字节解码对照，不创建动态传输帧。
 struct ChannelView {
     std::span<const double> spectrum, radialWind, cnr;
@@ -112,7 +129,9 @@ void verify()
             (*denoisedSix)[i] = i < Cdl5::Columns ? 0.0
                 : decoded[0].spectrum[i] - decoded[0].spectrum[column];
         }
-        const Cdl5SixChannel expected(std::move(denoisedSix));
+        std::shared_ptr<const Cdl5SixFrame> shared = std::move(denoisedSix);
+        auto radial = RadialWindCalculation::Calc(*shared);
+        const Cdl5SixChannel expected{nullptr, shared, shared, std::move(radial.ws), std::move(radial.cnr)};
         bool same = true;
         for (std::size_t k = 0; k < expected.radialWind->size(); ++k)
             same = same && (*expected.radialWind)[k] == decoded[0].radialWind[k]
@@ -220,7 +239,7 @@ int main(int argc, char **argv)
     const auto peak = []<double Zero>() {
         auto values = std::make_unique<PeakSpectrum<Zero>>();
         for (int i = 0; i < 128; ++i) (*values)[i] = 2 + 30 * std::exp(-0.5 * std::pow((i - 68) / 3.0, 2));
-        return PeakChannel<Zero>(std::move(values));
+        return makePeakChannel<Zero>(std::move(values));
     };
     const auto wind = peak.operator()<Cdl5::ZeroWindReferenceMHz>();
     const auto outside = peak.operator()<1.0>();
