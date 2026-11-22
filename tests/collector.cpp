@@ -1,5 +1,5 @@
 #include <Device.h>
-#include <DAQFamily/WindProfile.h>
+#include <DAQFamily/DAQFrames.h>
 #include <QFile>
 
 #include <cmath>

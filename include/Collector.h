@@ -9,7 +9,7 @@
 #include <QByteArray>
 #include <QString>
 #include <DAQFamily/DAQCollector.h>
-#include <DAQFamily/RadialWind.h>
+#include <DAQFamily/DAQFrames.h>
 #include "Cdl5Protocol.h"
 #include "Configuration.h"
 
