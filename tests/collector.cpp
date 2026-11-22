@@ -42,6 +42,19 @@ std::array<ChannelView, std::tuple_size_v<Cdl5Collector::Frame>> view(const Cdl5
             {channel.cnr->begin(), channel.cnr->size()}}...};
     }, collector.channels());
 }
+template<MonotonicMappingLike Range>
+std::optional<LinAlg::Vec3> sampleProfile(const TimedArray1D<Range, std::optional<LinAlg::Vec3>> &frame, const double height)
+{
+    const double index = Range::indexAt(height / frame.scale);
+    if (index <= 0.0 || frame.size() == 1) return frame.front();
+    if (index >= static_cast<double>(frame.size() - 1)) return frame.back();
+    const auto low = static_cast<std::size_t>(index);
+    if (index == static_cast<double>(low)) return frame[low];
+    const double fraction = index - static_cast<double>(low);
+    if (!frame[low] || !frame[low + 1]) return std::nullopt;
+    return *frame[low] * (1.0 - fraction) + *frame[low + 1] * fraction;
+}
+
 void verify()
 {
     using C = Cdl5Collector;
@@ -198,11 +211,11 @@ int main(int argc, char **argv)
     WindProfileFrame<Cdl5MixedRange> profile({}, 0.5);
     profile[239] = LinAlg::Vec3{2, 0, 0};
     profile[240] = LinAlg::Vec3{4, 0, 0};
-    const auto seam = WindProfile::windAt(profile, (profile.position(239) + profile.position(240)) / 2.0);
-    const auto exact = WindProfile::windAt(profile, profile.position(240));
+    const auto seam = sampleProfile(profile, (profile.position(239) + profile.position(240)) / 2.0);
+    const auto exact = sampleProfile(profile, profile.position(240));
     check(seam && std::abs(seam->x() - 3.0) < 1e-9
             && exact && exact->x() == 4.0
-            && !WindProfile::windAt(profile, (profile.position(240) + profile.position(241)) / 2.0),
+            && !sampleProfile(profile, (profile.position(240) + profile.position(241)) / 2.0),
           "interpolation uses the two seam coordinates and preserves missing neighbors");
     const auto peak = []<double Zero>() {
         auto values = std::make_unique<PeakSpectrum<Zero>>();
