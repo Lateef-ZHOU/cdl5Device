@@ -25,7 +25,8 @@ using PeakFrequency = LinearMapping<Cdl5::FirstBin * Cdl5::BinMHz, Cdl5::BinMHz,
 template <double Zero>
 using PeakWind = LinearMapping<(Cdl5::FirstBin * Cdl5::BinMHz - Zero) / 1.29,
     Cdl5::BinMHz / 1.29, 128>;
-using PeakSpectrum = Grid2D<PeakRange, PeakFrequency>;
+template <double Zero>
+using PeakSpectrum = Grid2D<PeakRange, PeakFrequency, PeakWind<Zero>>;
 template <double Zero>
 using PeakChannel = DAQChannel<PeakRange, PeakFrequency, PeakWind<Zero>>;
 // 测试只借用数值区做逐字节解码对照，不创建动态传输帧。
@@ -98,7 +99,7 @@ void verify()
             (*denoisedSix)[i] = i < Cdl5::Columns ? 0.0
                 : decoded[0].spectrum[i] - decoded[0].spectrum[column];
         }
-        const Cdl5SixChannel expected(std::move(denoisedSix), Cdl5Wind{});
+        const Cdl5SixChannel expected(std::move(denoisedSix));
         bool same = true;
         for (std::size_t k = 0; k < expected.radialWind->size(); ++k)
             same = same && (*expected.radialWind)[k] == decoded[0].radialWind[k]
@@ -204,9 +205,9 @@ int main(int argc, char **argv)
             && !WindProfile::windAt(profile, (profile.position(240) + profile.position(241)) / 2.0),
           "interpolation uses the two seam coordinates and preserves missing neighbors");
     const auto peak = []<double Zero>() {
-        auto values = std::make_unique<PeakSpectrum>();
+        auto values = std::make_unique<PeakSpectrum<Zero>>();
         for (int i = 0; i < 128; ++i) (*values)[i] = 2 + 30 * std::exp(-0.5 * std::pow((i - 68) / 3.0, 2));
-        return PeakChannel<Zero>(std::move(values), PeakWind<Zero>{});
+        return PeakChannel<Zero>(std::move(values));
     };
     const auto wind = peak.operator()<Cdl5::ZeroWindReferenceMHz>();
     const auto outside = peak.operator()<1.0>();

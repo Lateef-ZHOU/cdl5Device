@@ -79,9 +79,9 @@ using Cdl5SixRange = Cdl5Range<Cdl5::GateSpacingM[0]>;
 using Cdl5ThirtyRange = Cdl5Range<Cdl5::GateSpacingM[2]>;
 using Cdl5MixedRange = NonLinearMapping<Cdl5::mixedRangeEdges>;
 static_assert(Cdl5MixedRange::count == Cdl5::MixedGateCount);
-using Cdl5SixFrame = Grid2D<Cdl5SixRange, Cdl5Frequency>;
-using Cdl5ThirtyFrame = Grid2D<Cdl5ThirtyRange, Cdl5Frequency>;
-using Cdl5MixedFrame = Grid2D<Cdl5MixedRange, Cdl5Frequency>;
+using Cdl5SixFrame = Grid2D<Cdl5SixRange, Cdl5Frequency, Cdl5Wind>;
+using Cdl5ThirtyFrame = Grid2D<Cdl5ThirtyRange, Cdl5Frequency, Cdl5Wind>;
+using Cdl5MixedFrame = Grid2D<Cdl5MixedRange, Cdl5Frequency, Cdl5Wind>;
 using Cdl5SixChannel = DAQChannel<Cdl5SixRange, Cdl5Frequency, Cdl5Wind>;
 using Cdl5ThirtyChannel = DAQChannel<Cdl5ThirtyRange, Cdl5Frequency, Cdl5Wind>;
 using Cdl5MixedChannel = DAQChannel<Cdl5MixedRange, Cdl5Frequency, Cdl5Wind>;
@@ -180,9 +180,9 @@ private:
                 (*fifteenDenoised)[farIndex] = p60 - sixtyFloor[column];
             }
         }
-        return {Cdl5SixChannel(std::move(six), std::move(sixDenoised), Cdl5Wind{}, "ADC0_6m"),
-                Cdl5ThirtyChannel(std::move(thirty), std::move(thirtyDenoised), Cdl5Wind{}, "ADC0_30m"),
-                Cdl5MixedChannel(std::move(fifteen), std::move(fifteenDenoised), Cdl5Wind{}, "ADC0_15m")};
+        return {Cdl5SixChannel(std::move(six), std::move(sixDenoised), "ADC0_6m"),
+                Cdl5ThirtyChannel(std::move(thirty), std::move(thirtyDenoised), "ADC0_30m"),
+                Cdl5MixedChannel(std::move(fifteen), std::move(fifteenDenoised), "ADC0_15m")};
     }
 
     QByteArray raw_{FrameBytes, Qt::Uninitialized}; // 原样帧（含帧头记录）；解析后释放
