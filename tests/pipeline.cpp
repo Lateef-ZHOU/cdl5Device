@@ -156,12 +156,12 @@ int main(int argc, char **argv)
     const auto session = FakePcap::last();
 
     DeviceT::Channels latest;
-    DeviceT::Profiles profiles;
+    Cdl5Profiles profiles;
     QObject::connect(&backend, &DeviceT::channelsReady, &app, [&](const DeviceT::Channels &channels) {
         check(QThread::currentThread() == app.thread(), "plot data delivered to main thread");
         latest = channels;
     });
-    QObject::connect(&backend, &DeviceT::profilesReady, &app, [&](const DeviceT::Profiles &result) {
+    QObject::connect(&backend, &DeviceT::profilesReady, &app, [&](const Cdl5Profiles &result) {
         check(QThread::currentThread() == app.thread(), "profiles delivered to main thread");
         profiles = result;
     });

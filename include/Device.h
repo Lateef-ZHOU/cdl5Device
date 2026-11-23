@@ -9,6 +9,10 @@
 #include "Wind2DItem.h"
 #include <limits>
 #include <optional>
+#include <array>
+#include <boost/circular_buffer.hpp>
+#include "DAQFamily/AcqSaver.h"
+#include "DAQFamily/DAQFrames.h"
 #include <QDateTime>
 #include <QDir>
 #include <QtQml/qqmlregistration.h>
@@ -18,7 +22,9 @@
 #include "Collector.h"
 
 // Qt 只登记具体结果元组；各项仍指向算法生成的原帧。
-using Cdl5Profiles = DAQDevice<PcapHandle, Cdl5Collector>::Profiles;
+using Cdl5Profiles = std::tuple<std::shared_ptr<const WindProfileFrame<Cdl5SixRange>>,
+    std::shared_ptr<const WindProfileFrame<Cdl5ThirtyRange>>,
+    std::shared_ptr<const WindProfileFrame<Cdl5MixedRange>>>;
 using Cdl5Channels = DAQDevice<PcapHandle, Cdl5Collector>::Channels;
 struct Cdl5ChannelsQml {
     Q_GADGET
@@ -33,7 +39,7 @@ struct Cdl5ProfilesQml
 };
 
 // 末端官邸同时是 Handle、Device 与采集卡族，唯一 QObject 来自 PcapHandle；
-// 处理、显示、落盘与风廓线由族层按通道规格完成，本层只给型号参数与连接入口。
+// 处理、显示、落盘与风廓线由本官邸按通道规格完成，族层只提供单卡测试与收包入口。
 class Cdl5Device final
 #ifdef Q_MOC_RUN
     : public PcapHandle // 元对象基类：唯一 QObject 来自 Handle，模板层不加 Q_OBJECT。
@@ -105,7 +111,7 @@ public:
 Q_SIGNALS:
     void lockChanged(HandleCore::ResourcePhase phase) override;
     void channelsReady(const Cdl5Channels &channels) override;
-    void profilesReady(const Cdl5Profiles &profiles) override;
+    void profilesReady(const Cdl5Profiles &profiles);
 public Q_SLOTS:
     bool open(int interfaceIndex)
     {
@@ -123,6 +129,30 @@ public Q_SLOTS:
     }
     void cancelTest() noexcept { Base::cancelTest(); }
 private:
+    void onConsume(const std::shared_ptr<const Cdl5Collector> &frame) override
+    {
+        Q_EMIT this->channelsReady(std::make_shared<const Cdl5Collector::Frame>(frame->channels()));
+        AcqSaver::saveFrame(frame, this->objectName());
+        beams_.push_back(frame);
+        if (!frame->parameters.sync || !beams_.full()) return;
+        const auto invert = [&](auto index) {
+            using Channel = std::tuple_element_t<decltype(index)::value, Cdl5Collector::Frame>;
+            using Range = typename Channel::RangeType;
+            std::array<WindProfile::Input<Range>, WindProfile::kBeams> inputs;
+            for (std::size_t beam = 0; beam < inputs.size(); ++beam)
+                inputs[beam] = {beams_[beam]->parameters.pose,
+                    std::get<decltype(index)::value>(beams_[beam]->channels()).radialWind};
+            return WindProfile::Calc<Range>(inputs, frame->frameTime());
+        };
+        Cdl5Profiles profiles{invert(std::integral_constant<std::size_t, 0>{}),
+                              invert(std::integral_constant<std::size_t, 1>{}),
+                              invert(std::integral_constant<std::size_t, 2>{})};
+        Q_EMIT this->profilesReady(profiles);
+        AcqSaver::saveWindProfiles(frame, std::move(profiles));
+    }
+
+    boost::circular_buffer<std::shared_ptr<const Cdl5Collector>> beams_{WindProfile::kBeams};
+
     void PreDestruction() noexcept final
     {
         static_assert(FinalDevice<Cdl5Device, decltype(&Cdl5Device::PreDestruction)>);
