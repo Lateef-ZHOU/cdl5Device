@@ -124,7 +124,7 @@ public Q_SLOTS:
     void close() { PcapHandle::close(); }
     void startTest(int accumSec, bool save, const QUrl &folder)
     {
-        Base::startTest(accumSec, save, folder,
+        Base::startTest(accumSec, save, QDir(folder.toLocalFile()).filesystemPath(),
                         AcqSaver::sessionDir(QDateTime::currentDateTime(), objectName() + "Test"));
     }
     void cancelTest() noexcept { Base::cancelTest(); }
