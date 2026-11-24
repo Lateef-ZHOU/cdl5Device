@@ -13,7 +13,7 @@
 #include <boost/circular_buffer.hpp>
 #include "DAQFamily/AcqSaver.h"
 #include "DAQFamily/DAQFrames.h"
-#include <QDateTime>
+#include <chrono>
 #include <QDir>
 #include <QtQml/qqmlregistration.h>
 #include <QVariantMap>
@@ -125,7 +125,7 @@ public Q_SLOTS:
     void startTest(int accumSec, bool save, const QUrl &folder)
     {
         Base::startTest(accumSec, save, QDir(folder.toLocalFile()).filesystemPath(),
-                        AcqSaver::sessionDir(QDateTime::currentDateTime(), objectName().toStdString() + "Test"));
+                        AcqSaver::sessionDir(std::chrono::system_clock::now(), objectName().toStdString() + "Test"));
     }
     void cancelTest() noexcept { Base::cancelTest(); }
 private:
