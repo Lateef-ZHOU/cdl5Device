@@ -155,9 +155,9 @@ int main(int argc, char **argv)
     until([&] { return backend.isOpen(); }, "UDP backend did not open");
     const auto session = FakePcap::last();
 
-    DeviceT::Channels latest;
+    Cdl5Channels latest;
     Cdl5Profiles profiles;
-    QObject::connect(&backend, &DeviceT::channelsReady, &app, [&](const DeviceT::Channels &channels) {
+    QObject::connect(&backend, &DeviceT::channelsReady, &app, [&](const Cdl5Channels &channels) {
         check(QThread::currentThread() == app.thread(), "plot data delivered to main thread");
         latest = channels;
     });

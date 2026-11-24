@@ -107,8 +107,8 @@ int main(int argc, char **argv)
             }
             if (!page->findChild<QObject *>(QString("radialADC%1").arg(channel))
                 || !page->findChild<QObject *>(QString("barbsADC%1").arg(channel))) return 10;
-            // 族信号经页面接线交给图窗；类型不符时 QML 会报警告（warned）。
-            Q_EMIT qobject_cast<DeviceT *>(backend)->channelsReady(sampleChannels<DeviceT::Channels>(std::make_index_sequence<std::tuple_size_v<typename DeviceT::Channels::element_type>>{}));
+            // 官邸信号经页面接线交给图窗；类型不符时 QML 会报警告（warned）。
+            Q_EMIT qobject_cast<DeviceT *>(backend)->channelsReady(sampleChannels<Cdl5Channels>(std::make_index_sequence<std::tuple_size_v<typename Cdl5Channels::element_type>>{}));
             Cdl5Profiles profiles;
             std::apply([&](auto &...p) {
                 ((p = std::make_shared<const std::remove_const_t<typename std::decay_t<decltype(p)>::element_type>>(

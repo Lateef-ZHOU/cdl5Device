@@ -25,7 +25,7 @@
 using Cdl5Profiles = std::tuple<std::shared_ptr<const WindProfileFrame<Cdl5SixRange>>,
     std::shared_ptr<const WindProfileFrame<Cdl5ThirtyRange>>,
     std::shared_ptr<const WindProfileFrame<Cdl5MixedRange>>>;
-using Cdl5Channels = DAQDevice<PcapHandle, Cdl5Collector>::Channels;
+using Cdl5Channels = std::shared_ptr<const Cdl5Collector::Frame>;
 struct Cdl5ChannelsQml {
     Q_GADGET
     QML_FOREIGN(Cdl5Channels)
@@ -110,7 +110,7 @@ public:
     }
 Q_SIGNALS:
     void lockChanged(HandleCore::ResourcePhase phase) override;
-    void channelsReady(const Cdl5Channels &channels) override;
+    void channelsReady(const Cdl5Channels &channels);
     void profilesReady(const Cdl5Profiles &profiles);
 public Q_SLOTS:
     bool open(int interfaceIndex)
