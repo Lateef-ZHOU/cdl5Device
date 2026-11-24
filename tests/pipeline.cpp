@@ -196,7 +196,7 @@ int main(int argc, char **argv)
             check(mixed.spectrum->row(gate)[bin] == originalPower(frame, 2, gate, bin), "seam spectrum before save");
     const auto &mixedProfile = std::get<2>(profiles);
     check(mixedProfile && mixedProfile->size() == 420, "production four-beam inversion produced the mixed profile");
-    const auto stem = AcqSaver::fileStem(capturedAt);
+    const auto stem = QString::fromStdString(AcqSaver::fileStem(capturedAt));
     verifySaved(savedJson(output.filePath("probe/" + stem + ".json")),
                 savedJson(output.filePath("probe/profile_" + stem + ".json")), frame);
     backend.close();

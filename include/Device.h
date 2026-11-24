@@ -125,14 +125,14 @@ public Q_SLOTS:
     void startTest(int accumSec, bool save, const QUrl &folder)
     {
         Base::startTest(accumSec, save, QDir(folder.toLocalFile()).filesystemPath(),
-                        AcqSaver::sessionDir(QDateTime::currentDateTime(), objectName() + "Test"));
+                        AcqSaver::sessionDir(QDateTime::currentDateTime(), objectName().toStdString() + "Test"));
     }
     void cancelTest() noexcept { Base::cancelTest(); }
 private:
     void onConsume(const std::shared_ptr<const Cdl5Collector> &frame) override
     {
         Q_EMIT this->channelsReady(std::make_shared<const Cdl5Collector::Frame>(frame->channels()));
-        AcqSaver::saveFrame(frame, this->objectName());
+        AcqSaver::saveFrame(frame, this->objectName().toStdString());
         beams_.push_back(frame);
         if (!frame->parameters.sync || !beams_.full()) return;
         const auto invert = [&](auto index) {
