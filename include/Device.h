@@ -125,7 +125,7 @@ public Q_SLOTS:
     void startTest(int accumSec, bool save, const QUrl &folder)
     {
         Base::startTest(accumSec, save, QDir(folder.toLocalFile()).filesystemPath(),
-                        this->objectName().toStdString() + "_" + AcqSaver::sessionDir(std::chrono::system_clock::now()));
+                        AcqSaver::sessionDir(this->objectName().toStdString(), std::chrono::system_clock::now()));
     }
     void cancelTest() noexcept { Base::cancelTest(); }
 private:
