@@ -8,6 +8,7 @@
 #include <utility>
 #include <QByteArray>
 #include <QString>
+#include "DAQFamily/AcqSaver.h"
 #include <DAQFamily/DAQCollector.h>
 #include <DAQFamily/DAQFrames.h>
 #include "Cdl5Protocol.h"
@@ -85,15 +86,9 @@ using Cdl5ThirtyFrame = Grid2D<Cdl5ThirtyRange, Cdl5Frequency, Cdl5Wind>;
 using Cdl5MixedFrame = Grid2D<Cdl5MixedRange, Cdl5Frequency, Cdl5Wind>;
 
 template<MappingLike Range>
-struct Cdl5Channel
+struct Cdl5Channel : AcqSaver::WindChannel<Range, Cdl5Frequency, Cdl5Wind>
 {
-    using RangeType = Range;
-    const char *name;
-    std::shared_ptr<const Grid2D<Range, Cdl5Frequency, Cdl5Wind>> spectrum;
     std::shared_ptr<const Grid2D<Range, Cdl5Frequency, Cdl5Wind>> denoised;
-    [[nodiscard]] const std::shared_ptr<const Grid2D<Range, Cdl5Frequency, Cdl5Wind>> &displaySpectrum() const noexcept { return denoised; }
-    std::shared_ptr<const Array1D<Range>> radialWind;
-    std::shared_ptr<const Array1D<Range>> cnr;
 };
 
 template<MappingLike Range>
@@ -101,7 +96,7 @@ template<MappingLike Range>
     std::unique_ptr<Grid2D<Range, Cdl5Frequency, Cdl5Wind>> denoisedValues, const char *name)
 {
     auto radial = RadialWindCalculation::Calc(*denoisedValues);
-    return {name, std::move(values), std::move(denoisedValues), std::move(radial.ws), std::move(radial.cnr)};
+    return {{name ? name : "", std::move(values), std::move(radial.ws), std::move(radial.cnr)}, std::move(denoisedValues)};
 }
 
 using Cdl5SixChannel = Cdl5Channel<Cdl5SixRange>;

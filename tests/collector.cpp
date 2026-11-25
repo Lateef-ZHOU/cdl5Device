@@ -28,23 +28,14 @@ using PeakWind = LinearMapping<(Cdl5::FirstBin * Cdl5::BinMHz - Zero) / 1.29,
 template <double Zero>
 using PeakSpectrum = Grid2D<PeakRange, PeakFrequency, PeakWind<Zero>>;
 template <double Zero>
-struct PeakChannel
-{
-    using RangeType = PeakRange;
-    const char *name;
-    std::shared_ptr<const PeakSpectrum<Zero>> spectrum;
-    std::shared_ptr<const PeakSpectrum<Zero>> denoised;
-    [[nodiscard]] const std::shared_ptr<const PeakSpectrum<Zero>> &displaySpectrum() const noexcept { return spectrum; }
-    std::shared_ptr<const Array1D<PeakRange>> radialWind;
-    std::shared_ptr<const Array1D<PeakRange>> cnr;
-};
+using PeakChannel = AcqSaver::WindChannel<PeakRange, PeakFrequency, PeakWind<Zero>>;
 
 template <double Zero>
 [[nodiscard]] PeakChannel<Zero> makePeakChannel(std::unique_ptr<PeakSpectrum<Zero>> values)
 {
     std::shared_ptr<const PeakSpectrum<Zero>> spectrum = std::move(values);
     auto radial = RadialWindCalculation::Calc(*spectrum);
-    return {nullptr, spectrum, spectrum, std::move(radial.ws), std::move(radial.cnr)};
+    return {"peak", std::move(spectrum), std::move(radial.ws), std::move(radial.cnr)};
 }
 // 测试只借用数值区做逐字节解码对照，不创建动态传输帧。
 struct ChannelView {
@@ -131,7 +122,7 @@ void verify()
         }
         std::shared_ptr<const Cdl5SixFrame> shared = std::move(denoisedSix);
         auto radial = RadialWindCalculation::Calc(*shared);
-        const Cdl5SixChannel expected{nullptr, shared, shared, std::move(radial.ws), std::move(radial.cnr)};
+        const Cdl5SixChannel expected{{"probe", shared, std::move(radial.ws), std::move(radial.cnr)}, shared};
         bool same = true;
         for (std::size_t k = 0; k < expected.radialWind->size(); ++k)
             same = same && (*expected.radialWind)[k] == decoded[0].radialWind[k]
@@ -154,7 +145,7 @@ void verify()
             using FrequencyT = typename SpectrumT::ColumnAxisType;
             static_assert(std::same_as<RangeT, typename WindT::AxisType>
                 && std::same_as<RangeT, typename CnrT::AxisType>);
-            check(QString::fromUtf8(c.name) == QString::fromUtf8(channelNames[index])
+            check(c.name == channelNames[index]
                 && RangeT::count == (index == 2 ? 420 : 240) && FrequencyT::count == Cdl5::Columns
                 && FrequencyT::start == 15 * Cdl5::BinMHz && FrequencyT::step == Cdl5::BinMHz
                 && RangeT::at(0) == 0 && RangeT::uniform == (index < 2), "static channel specification");

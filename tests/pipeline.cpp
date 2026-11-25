@@ -194,7 +194,8 @@ int main(int argc, char **argv)
     for (int gate : {239, 240, 241, 419})
         for (int bin = 0; bin < 240; ++bin)
             check(mixed.spectrum->row(gate)[bin] == originalPower(frame, 2, gate, bin), "seam spectrum before save");
-    const auto &mixedProfile = std::get<2>(profiles);
+    const auto &mixedProfile = std::get<2>(profiles).profile;
+    check(std::get<2>(profiles).name == mixed.name, "mixed profile keeps its acquisition channel name");
     check(mixedProfile && mixedProfile->size() == 420, "production four-beam inversion produced the mixed profile");
     const auto stem = QString::fromStdString(AcqSaver::fileStem(capturedAt));
     verifySaved(savedJson(output.filePath("probe/" + stem + ".json")),

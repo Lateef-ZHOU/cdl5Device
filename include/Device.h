@@ -22,9 +22,9 @@
 #include "Collector.h"
 
 // Qt 只登记具体结果元组；各项仍指向算法生成的原帧。
-using Cdl5Profiles = std::tuple<std::shared_ptr<const WindProfileFrame<Cdl5SixRange>>,
-    std::shared_ptr<const WindProfileFrame<Cdl5ThirtyRange>>,
-    std::shared_ptr<const WindProfileFrame<Cdl5MixedRange>>>;
+using Cdl5Profiles = std::tuple<AcqSaver::ProfileChannel<Cdl5SixRange>,
+    AcqSaver::ProfileChannel<Cdl5ThirtyRange>,
+    AcqSaver::ProfileChannel<Cdl5MixedRange>>;
 using Cdl5Channels = std::shared_ptr<const Cdl5Collector::Frame>;
 struct Cdl5ChannelsQml {
     Q_GADGET
@@ -142,7 +142,8 @@ private:
             for (std::size_t beam = 0; beam < inputs.size(); ++beam)
                 inputs[beam] = {beams_[beam]->parameters.pose,
                     std::get<decltype(index)::value>(beams_[beam]->channels()).radialWind};
-            return WindProfile::Calc<Range>(inputs, frame->frameTime());
+            return AcqSaver::ProfileChannel<Range>{std::get<decltype(index)::value>(frame->channels()).name,
+                WindProfile::Calc<Range>(inputs, frame->frameTime())};
         };
         Cdl5Profiles profiles{invert(std::integral_constant<std::size_t, 0>{}),
                               invert(std::integral_constant<std::size_t, 1>{}),
@@ -165,7 +166,7 @@ class Cdl5SixWindBarb
 #ifdef Q_MOC_RUN
     : public WindBarbChart
 #else
-    : public WindBarbItem<typename std::tuple_element_t<0, Cdl5Profiles>::element_type>
+    : public WindBarbItem<WindProfileFrame<Cdl5SixRange>>
 #endif
 {
     Q_OBJECT
@@ -173,7 +174,7 @@ class Cdl5SixWindBarb
 public:
     explicit Cdl5SixWindBarb(QQuickItem *parent = nullptr) : WindBarbItem(parent) {}
     Q_INVOKABLE void appendProfiles(const Cdl5Profiles &profiles)
-    { appendColumn(std::get<0>(profiles)); }
+    { appendColumn(std::get<0>(profiles).profile); }
 };
 
 // 末端仅提供 Qt 入口；历史和绘制由 ChartCore 的模板实现。
@@ -181,7 +182,7 @@ class Cdl5ThirtyWindBarb
 #ifdef Q_MOC_RUN
     : public WindBarbChart
 #else
-    : public WindBarbItem<typename std::tuple_element_t<1, Cdl5Profiles>::element_type>
+    : public WindBarbItem<WindProfileFrame<Cdl5ThirtyRange>>
 #endif
 {
     Q_OBJECT
@@ -189,7 +190,7 @@ class Cdl5ThirtyWindBarb
 public:
     explicit Cdl5ThirtyWindBarb(QQuickItem *parent = nullptr) : WindBarbItem(parent) {}
     Q_INVOKABLE void appendProfiles(const Cdl5Profiles &profiles)
-    { appendColumn(std::get<1>(profiles)); }
+    { appendColumn(std::get<1>(profiles).profile); }
 };
 
 // 末端仅提供 Qt 入口；历史和绘制由 ChartCore 的模板实现。
@@ -197,7 +198,7 @@ class Cdl5FifteenWindBarb
 #ifdef Q_MOC_RUN
     : public WindBarbChart
 #else
-    : public WindBarbItem<typename std::tuple_element_t<2, Cdl5Profiles>::element_type>
+    : public WindBarbItem<WindProfileFrame<Cdl5MixedRange>>
 #endif
 {
     Q_OBJECT
@@ -205,7 +206,7 @@ class Cdl5FifteenWindBarb
 public:
     explicit Cdl5FifteenWindBarb(QQuickItem *parent = nullptr) : WindBarbItem(parent) {}
     Q_INVOKABLE void appendProfiles(const Cdl5Profiles &profiles)
-    { appendColumn(std::get<2>(profiles)); }
+    { appendColumn(std::get<2>(profiles).profile); }
 };
 
 // 仅适配 Qt 元对象；类型与只读份额直达绘图数值入口。
@@ -218,7 +219,7 @@ public:
     Q_INVOKABLE bool setData(const Cdl5Channels &channels, double low, double high)
     {
         if (!channels) return false;
-        return setSpectrum(std::get<0>(*channels).displaySpectrum(), low, high);
+        return setSpectrum(std::get<0>(*channels).denoised, low, high);
     }
 };
 
@@ -260,7 +261,7 @@ public:
     Q_INVOKABLE bool setData(const Cdl5Channels &channels, double low, double high)
     {
         if (!channels) return false;
-        return setSpectrum(std::get<1>(*channels).displaySpectrum(), low, high);
+        return setSpectrum(std::get<1>(*channels).denoised, low, high);
     }
 };
 
@@ -302,7 +303,7 @@ public:
     Q_INVOKABLE bool setData(const Cdl5Channels &channels, double low, double high)
     {
         if (!channels) return false;
-        return setSpectrum(std::get<2>(*channels).displaySpectrum(), low, high);
+        return setSpectrum(std::get<2>(*channels).denoised, low, high);
     }
 };
 
