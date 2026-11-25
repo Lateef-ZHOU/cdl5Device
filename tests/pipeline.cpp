@@ -199,9 +199,10 @@ int main(int argc, char **argv)
     const auto &mixedProfile = std::get<2>(profiles).profile;
     check(std::get<2>(profiles).name == mixed.name, "mixed profile keeps its acquisition channel name");
     check(mixedProfile && mixedProfile->size() == 420, "production four-beam inversion produced the mixed profile");
-    const auto stem = QString::fromStdString(AcqSaver::fileStem(capturedAt));
-    verifySaved(savedJson(output.filePath("probe/" + stem + ".json")),
-                savedJson(output.filePath("probe/profile_" + stem + ".json")), frame);
+    const auto frameFile = QString::fromStdString(AcqSaver::fileName("wind", capturedAt));
+    const auto profileFile = QString::fromStdString(AcqSaver::fileName("profile", capturedAt));
+    verifySaved(savedJson(output.filePath("probe/" + frameFile)),
+                savedJson(output.filePath("probe/" + profileFile)), frame);
     backend.close();
     std::cout << "PASS UDP -> Device/Collector -> three spectra and synchronized wind profiles, uniform and mixed JSON\n";
 }
