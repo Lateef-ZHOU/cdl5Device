@@ -133,7 +133,9 @@ private:
     {
         Q_EMIT this->channelsReady(std::make_shared<const Cdl5Collector::Frame>(frame->channels()));
         const auto card = this->objectName().toStdString();
-        AcqSaver::saveWind(frame->channels(), frame->frameTime(), card, frame->parameters);
+        std::apply([&](const auto &...ch) {
+            AcqSaver::saveWind(frame->frameTime(), card, frame->parameters, ch...);
+        }, frame->channels());
         beams_.push_back(frame);
         if (!frame->parameters.sync || !beams_.full()) return;
         const auto invert = [&](auto index) {
@@ -150,7 +152,9 @@ private:
                               invert(std::integral_constant<std::size_t, 1>{}),
                               invert(std::integral_constant<std::size_t, 2>{})};
         Q_EMIT this->profilesReady(profiles);
-        AcqSaver::saveProfile(profiles, frame->frameTime(), card, frame->parameters);
+        std::apply([&](const auto &...ch) {
+            AcqSaver::saveProfile(frame->frameTime(), card, frame->parameters, ch...);
+        }, profiles);
     }
 
     boost::circular_buffer<std::shared_ptr<const Cdl5Collector>> beams_{WindProfile::kBeams};
