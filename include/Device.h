@@ -22,9 +22,9 @@
 #include "Collector.h"
 
 // Qt 只登记具体结果元组；各项仍指向算法生成的原帧。
-using Cdl5Profiles = std::tuple<AcqSaver::ProfileChannel<Cdl5SixRange>,
-    AcqSaver::ProfileChannel<Cdl5ThirtyRange>,
-    AcqSaver::ProfileChannel<Cdl5MixedRange>>;
+using Cdl5Profiles = std::tuple<AcqSaver::ProfileChannel::Data<Cdl5SixRange>,
+    AcqSaver::ProfileChannel::Data<Cdl5ThirtyRange>,
+    AcqSaver::ProfileChannel::Data<Cdl5MixedRange>>;
 using Cdl5Channels = std::shared_ptr<const Cdl5Collector::Frame>;
 struct Cdl5ChannelsQml {
     Q_GADGET
@@ -132,7 +132,8 @@ private:
     void onConsume(const std::shared_ptr<const Cdl5Collector> &frame) override
     {
         Q_EMIT this->channelsReady(std::make_shared<const Cdl5Collector::Frame>(frame->channels()));
-        AcqSaver::saveFrame(frame, this->objectName().toStdString());
+        const auto card = this->objectName().toStdString();
+        AcqSaver::saveWind(AcqSaver::channelArray(frame->channels()), frame->frameTime(), card, frame->parameters);
         beams_.push_back(frame);
         if (!frame->parameters.sync || !beams_.full()) return;
         const auto invert = [&](auto index) {
@@ -142,14 +143,14 @@ private:
             for (std::size_t beam = 0; beam < inputs.size(); ++beam)
                 inputs[beam] = {beams_[beam]->parameters.pose,
                     std::get<decltype(index)::value>(beams_[beam]->channels()).radialWind};
-            return AcqSaver::ProfileChannel<Range>{std::get<decltype(index)::value>(frame->channels()).name,
+            return AcqSaver::ProfileChannel::Data<Range>{std::get<decltype(index)::value>(frame->channels()).name,
                 WindProfile::Calc<Range>(inputs, frame->frameTime())};
         };
         Cdl5Profiles profiles{invert(std::integral_constant<std::size_t, 0>{}),
                               invert(std::integral_constant<std::size_t, 1>{}),
                               invert(std::integral_constant<std::size_t, 2>{})};
         Q_EMIT this->profilesReady(profiles);
-        AcqSaver::saveWindProfiles(frame, std::move(profiles));
+        AcqSaver::saveProfile(AcqSaver::channelArray(profiles), frame->frameTime(), card, frame->parameters);
     }
 
     boost::circular_buffer<std::shared_ptr<const Cdl5Collector>> beams_{WindProfile::kBeams};

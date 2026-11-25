@@ -82,6 +82,8 @@ void verifySaved(const QJsonObject &saved, const QJsonObject &profile, const QBy
     check(channels.size() == 3 && profiles.size() == 3, "three saved channels and profiles");
     check(saved.value("frame").toObject().value("session").toString() == "probe"
           && profile.value("frame").toObject().value("session").toString() == "probe", "saved session");
+    check(saved.value("frame").toObject().value("card").toString() == "Cdl510K"
+          && profile.value("frame").toObject().value("card").toString() == "Cdl510K", "device name in both files");
     for (int channel = 0; channel < 3; ++channel) {
         const auto data = channels[channel].toObject();
         const auto wind = profiles[channel].toObject();
