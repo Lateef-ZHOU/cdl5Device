@@ -86,7 +86,7 @@ using Cdl5ThirtyFrame = Grid2D<Cdl5ThirtyRange, Cdl5Frequency, Cdl5Wind>;
 using Cdl5MixedFrame = Grid2D<Cdl5MixedRange, Cdl5Frequency, Cdl5Wind>;
 
 template<MappingLike Range>
-struct Cdl5Channel : AcqSaver::WindChannel::Data<Range, Cdl5Frequency, Cdl5Wind>
+struct Cdl5Channel : AcqSaver::WindChannel<Range, Cdl5Frequency, Cdl5Wind>
 {
     std::shared_ptr<const Grid2D<Range, Cdl5Frequency, Cdl5Wind>> denoised;
 };
