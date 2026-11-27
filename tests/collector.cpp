@@ -7,8 +7,21 @@
 #include <array>
 #include <numbers>
 #include <cstdlib>
+#include <new>
+#include <QByteArray>
 #include <iostream>
 #include <type_traits>
+// 只计入本线程与实机整帧等大的数组分配，测试报文由 QByteArray 持有。
+static thread_local std::size_t frameAllocations;
+void *operator new[](std::size_t size)
+{
+    if (size == Cdl5Collector::FrameBytes) ++frameAllocations;
+    if (auto *p = std::malloc(size ? size : 1)) return p;
+    throw std::bad_alloc{};
+}
+void operator delete[](void *p) noexcept { std::free(p); }
+void operator delete[](void *p, std::size_t) noexcept { std::free(p); }
+
 static constexpr const char *channelNames[] = {"ADC0_6m", "ADC0_30m", "ADC0_15m"};
 static std::span<const unsigned char> rxBytes(const QByteArray &bytes)
 {
@@ -16,7 +29,7 @@ static std::span<const unsigned char> rxBytes(const QByteArray &bytes)
 }
 void check(bool value, const char *reason)
 { if (!value) { std::cerr << reason << '\n'; std::exit(1); } }
-DAQSnapshot testParameters(int accumSec) { return {accumSec, {}}; }
+struct TestKey : DAQParamsKey { TestKey() {} };
 
 // 一门 × 128 频点的测试规格：起始 bin 15、门宽 6 m，零风速参考由模板实参给出。
 using PeakRange = LinearMapping<Cdl5::RangeStartM, static_cast<double>(Cdl5::GateSpacingM[0]), 1>;
@@ -65,10 +78,11 @@ std::optional<LinAlg::Vec3> sampleProfile(const TimedArray1D<Range> &frame, cons
 void verify()
 {
     using C = Cdl5Collector;
-    const auto prototype = std::make_shared<C>(testParameters(2));
+    const auto before = frameAllocations;
+    const auto prototype = std::make_shared<C>(TestKey{}, 2);
     check(!prototype->settled(), "no channels before a full frame");
-    const auto result = std::make_shared<C>(prototype->parameters);
-    const auto retry = std::make_shared<C>(result->parameters);
+    const auto result = prototype->makeSelf();
+    const auto retry = result->makeSelf();
     const RxTime stamp = RxTime{} + std::chrono::seconds(123);
     QByteArray frame((C::Points + 1) * 32, char(-1));
     qToLittleEndian(Cdl5::FrameMagic, frame.data());
@@ -93,11 +107,13 @@ void verify()
     wrong = frame.first(1024);
     qToLittleEndian(quint32(0), wrong.data() + 16);
     check(!result->feed(rxBytes(wrong), stamp), "wrong profile rejected");
+    check(frameAllocations == before, "prototype, attempts or rejected packets allocated a frame");
     int packets = 0;
     for (qsizetype offset = 0; offset < frame.size(); offset += 1024) {
         const auto packet = frame.mid(offset, 1024);
         const bool last = offset + packet.size() == frame.size();
         check(result->feed(rxBytes(packet), stamp) == last, "complete only at exact full frame size");
+        check(frameAllocations == before + 1, "first valid packet must allocate exactly one reusable frame");
         ++packets;
     }
     check(packets == 1801, "1024-byte chunks and 32-byte tail");
@@ -157,18 +173,18 @@ void verify()
     }, result->channels());
     check(!retry->settled() && !prototype->settled(), "independent receive areas");
     check(result->feed(rxBytes(QByteArray(1024, 0)), stamp) && view(*result)[0].spectrum[0] == .25, "settled cannot be rewritten");
-    auto missing = std::make_shared<C>(prototype->parameters);
+    auto missing = prototype->makeSelf();
     for (qsizetype offset = 0; offset < frame.size() - 32; offset += 1024)
         missing->feed(rxBytes(frame.mid(offset, 1024)), stamp);
     check(!missing->settled(), "lost tail remains incomplete for watchdog retry");
     // 起始 bin 是通道规格常量：帧头不符即拒收该帧，后续数据包也凑不成帧。
     QByteArray wrongBin = frame;
     qToLittleEndian(quint32((10000 << 16) | (Cdl5::Profile << 12) | (Cdl5::FirstBin + 1)), wrongBin.data() + 16);
-    auto mismatched = std::make_shared<C>(prototype->parameters);
+    auto mismatched = prototype->makeSelf();
     for (qsizetype offset = 0; offset < wrongBin.size(); offset += 1024)
         mismatched->feed(rxBytes(wrongBin.mid(offset, 1024)), stamp);
     check(!mismatched->settled(), "frame with a different first bin accepted");
-    auto splitHeader = std::make_shared<C>(prototype->parameters);
+    auto splitHeader = prototype->makeSelf();
     check(!splitHeader->feed(rxBytes(frame.first(32)), stamp), "header-only packet accepted");
     for (qsizetype offset = 32; offset < frame.size(); offset += 1024)
         splitHeader->feed(rxBytes(frame.mid(offset, 1024)), stamp);
@@ -176,7 +192,7 @@ void verify()
           "header-only packet not confused with no header");
 
     // Npcap can receive seven original 1024-byte chunks as one 7168-byte batch.
-    auto coalesced = std::make_shared<C>(prototype->parameters);
+    auto coalesced = prototype->makeSelf();
     check(!coalesced->feed(rxBytes(frame.first(7169)), stamp) && !coalesced->settled(),
           "coalesced but unaligned input rejected without consuming header");
     for (qsizetype offset = 0; offset < frame.size() - 32; offset += 7168) {
@@ -191,7 +207,7 @@ void verify()
 }
 int main(int argc, char **argv)
 {
-    static_assert(std::is_constructible_v<Cdl5Collector, const DAQSnapshot &>);
+    static_assert(std::is_constructible_v<Cdl5Collector, const TestKey &, int>);
     const auto unaligned = QByteArray::fromHex("780000a03f");
     check(Cdl5::power(unaligned.constData() + 1) == 1.25, "unaligned little-endian float bit interpretation");
     check(Cdl5::command(2).toHex() == "43444c3502000000", "command wire bytes");
@@ -250,7 +266,7 @@ int main(int argc, char **argv)
     for (int i = 1; i < argc; ++i) {
         QFile file(QString::fromLocal8Bit(argv[i]));
         check(file.open(QIODevice::ReadOnly), "open captured frame");
-        const auto collector = std::make_shared<Cdl5Collector>(testParameters(1));
+        const auto collector = std::make_shared<Cdl5Collector>(TestKey{}, 1);
         while (!file.atEnd()) collector->feed(rxBytes(file.read(7168)), {});
         check(collector->settled() && Cdl5Frequency::start == 15 * Cdl5::BinMHz,
               "complete captured spectrum and ADC0 header metadata");

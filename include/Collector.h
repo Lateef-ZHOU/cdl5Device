@@ -6,7 +6,6 @@
 #include <optional>
 #include <span>
 #include <utility>
-#include <QByteArray>
 #include <QString>
 #include "DAQFamily/AcqSaver.h"
 #include <DAQFamily/DAQCollector.h>
@@ -114,13 +113,19 @@ public:
 
     static constexpr qsizetype Points = Cdl5::Rows * Cdl5::Columns;
     static constexpr qsizetype FrameBytes = (Points + 1) * Cdl5::RecordBytes;
-    // 族模板层按已校验的请求参数直接构造完整实例；看门狗重试以同一参数另造新斗。
-    explicit Cdl5Collector(const DAQSnapshot &parameters)
-        : DAQCollector(parameters) {}
-    int timeoutMs() const override { return (parameters.accumSec + 5) * 1000; }
+    // 原型只持配置；makeSelf 取得本次快照，首个有效包到达后才申请整帧缓冲。
+    Cdl5Collector(const DAQParamsKey &, int seconds, Runtime timing = {})
+        : DAQCollector(std::move(timing)), accumSec(seconds) {}
+    const int accumSec;
+    [[nodiscard]] std::shared_ptr<Cdl5Collector> makeSelf() const
+    {
+        return std::make_shared<Cdl5Collector>(static_cast<const DAQParamsKey &>(*this), accumSec, runtime);
+    }
+
+    int timeoutMs() const override { return (accumSec + 5) * 1000; }
     std::vector<std::vector<unsigned char>> buildStart() const override
     {
-        const auto command = Cdl5::command(static_cast<quint32>(parameters.accumSec));
+        const auto command = Cdl5::command(static_cast<quint32>(accumSec));
         return {{command.cbegin(), command.cend()}};
     }
     std::vector<std::vector<unsigned char>> buildStop() const override
@@ -150,12 +155,13 @@ private:
             return std::nullopt;
         if (first)
             frameTime_ = at;
-        std::memcpy(raw_.data() + received_, bytes.data(), bytes.size());
+        if (!raw_) raw_ = std::make_unique_for_overwrite<char[]>(FrameBytes);
+        std::memcpy(raw_.get() + received_, bytes.data(), bytes.size());
         received_ += static_cast<qsizetype>(bytes.size());
         if (received_ != FrameBytes)
             return std::nullopt;
         auto channels = decode();
-        raw_ = QByteArray();
+        raw_.reset();
         return channels;
     }
 
@@ -164,7 +170,7 @@ private:
     // 本底 = 各槽第一个距离门（镜面之前）；混合通道远段用 60 m 槽自己的首门。
     Frame decode() const
     {
-        const char *const data = raw_.constData();
+        const char *const data = raw_.get();
         auto six = std::make_unique<Cdl5SixFrame>();
         auto sixDenoised = std::make_unique<Cdl5SixFrame>();
         auto thirty = std::make_unique<Cdl5ThirtyFrame>();
@@ -208,7 +214,7 @@ private:
                 makeCdl5Channel(std::move(fifteen), std::move(fifteenDenoised), "ADC0_15m")};
     }
 
-    QByteArray raw_{FrameBytes, Qt::Uninitialized}; // 原样帧（含帧头记录）；解析后释放
+    std::unique_ptr<char[]> raw_; // 原样帧（含帧头记录）；解析后释放
     qsizetype received_ = 0;                        // 已收字节，凑满 FrameBytes 即齐
 };
 static_assert(DAQCollectorLike<Cdl5Collector>);
