@@ -16,9 +16,8 @@ static std::span<const unsigned char> rxBytes(const QByteArray &bytes)
 }
 void check(bool value, const char *reason)
 { if (!value) { std::cerr << reason << '\n'; std::exit(1); } }
-// 收集器测试不经设备：自行派生通行证造参数（通行证只防误用，不防刻意派生）。
-struct TestKey : DAQParamsKey { TestKey() {} };
-DAQParameters testParameters(const int accumSec) { return DAQParameters(TestKey(), accumSec, std::nullopt, std::nullopt, {}, false); }
+DAQSnapshot testParameters(int accumSec) { return {accumSec, {}}; }
+
 // 一门 × 128 频点的测试规格：起始 bin 15、门宽 6 m，零风速参考由模板实参给出。
 using PeakRange = LinearMapping<Cdl5::RangeStartM, static_cast<double>(Cdl5::GateSpacingM[0]), 1>;
 using PeakFrequency = LinearMapping<Cdl5::FirstBin * Cdl5::BinMHz, Cdl5::BinMHz, 128>;
@@ -192,7 +191,7 @@ void verify()
 }
 int main(int argc, char **argv)
 {
-    static_assert(std::is_constructible_v<Cdl5Collector, const DAQParameters &>);
+    static_assert(std::is_constructible_v<Cdl5Collector, const DAQSnapshot &>);
     const auto unaligned = QByteArray::fromHex("780000a03f");
     check(Cdl5::power(unaligned.constData() + 1) == 1.25, "unaligned little-endian float bit interpretation");
     check(Cdl5::command(2).toHex() == "43444c3502000000", "command wire bytes");

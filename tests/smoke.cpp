@@ -121,8 +121,8 @@ int main(int argc, char **argv)
             || spec["channels"].toInt() != 3 || !cdl5->chartParameters(3).isEmpty()
             || cdl5->acquisitionParameters()["accumMax"].toInt() != Cdl5::MaxAccumSeconds) return 11;
         // 型号范围由 paramsFor 判定：越界造不出参数，也就到不了 begin。
-        if (card->paramsFor(Cdl5::MaxAccumSeconds + 1, {}, {}, {}, false) || !card->paramsFor(1, {}, {}, {}, false)) return 12;
-        if (card->begin(*card->paramsFor(1, {}, {}, {}, false), [](auto) {}, {})) return 9; // Offline admission must reject, without starting hardware.
+        if (card->paramsFor(Cdl5::MaxAccumSeconds + 1) || !card->paramsFor(1)) return 12;
+        if (card->begin(*card->paramsFor(1), [](auto) {}, {})) return 9; // Offline admission must reject, without starting hardware.
         card->stop({});
         const QPointer<QObject> lifetime(backend);
         QTimer::singleShot(2500, &app, &QCoreApplication::quit);

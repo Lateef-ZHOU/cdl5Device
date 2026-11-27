@@ -171,11 +171,13 @@ int main(int argc, char **argv)
     // 同一实采帧分别走四束。仰角错开但均值为 30°，避免同一仰角落到静风方向的不定点。
     constexpr std::array elevations{20.0, 25.0, 35.0, 40.0};
     RxTime capturedAt;
+    const auto context = backend.paramsFor(1);
+    check(bool(context), "accumulation rejected");
     for (int beam = 0; beam < WindProfile::kBeams; ++beam) {
         const auto sentBefore = FakePcap::sent().size();
         const bool sync = beam == WindProfile::kBeams - 1;
-        const auto context = backend.paramsFor(1, WorldModel(beam * 90.0, elevations[beam]),
-            sync ? std::optional(output.filesystemPath()) : std::nullopt, "probe", sync);
+        context->runtime = {WorldModel(beam * 90.0, elevations[beam]),
+            sync ? std::optional(output.filesystemPath()) : std::nullopt, "probe", sync};
         bool completed = false;
         latest.reset();
         check(context && backend.begin(*context, [&](std::shared_ptr<const DAQCollector> result) {

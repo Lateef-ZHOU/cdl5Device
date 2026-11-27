@@ -115,7 +115,7 @@ public:
     static constexpr qsizetype Points = Cdl5::Rows * Cdl5::Columns;
     static constexpr qsizetype FrameBytes = (Points + 1) * Cdl5::RecordBytes;
     // 族模板层按已校验的请求参数直接构造完整实例；看门狗重试以同一参数另造新斗。
-    explicit Cdl5Collector(const DAQParameters &parameters)
+    explicit Cdl5Collector(const DAQSnapshot &parameters)
         : DAQCollector(parameters) {}
     int timeoutMs() const override { return (parameters.accumSec + 5) * 1000; }
     std::vector<std::vector<unsigned char>> buildStart() const override
