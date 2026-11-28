@@ -123,7 +123,7 @@ int main(int argc, char **argv)
         // 型号范围由 paramsFor 判定：越界造不出参数，也就到不了 begin。
         const auto prototype = card->paramsFor(1);
         if (card->paramsFor(Cdl5::MaxAccumSeconds + 1) || !prototype) return 12;
-        if (card->begin(prototype.get(), [](auto) {}, {})) return 9; // Offline admission must reject, without starting hardware.
+        if (card->begin(prototype, [](auto) {}, {})) return 9; // Offline admission must reject, without starting hardware.
         card->stop({});
         const QPointer<QObject> lifetime(backend);
         QTimer::singleShot(2500, &app, &QCoreApplication::quit);

@@ -180,7 +180,7 @@ int main(int argc, char **argv)
             sync ? std::optional(output.filesystemPath()) : std::nullopt, "probe", sync};
         bool completed = false;
         latest.reset();
-        check(backend.begin(context.get(), [&](std::shared_ptr<const DAQCollector> result) {
+        check(backend.begin(context, [&](std::shared_ptr<const DAQCollector> result) {
             check(bool(result), "collector unexpectedly cancelled");
             capturedAt = result->frameTime();
             completed = true;
