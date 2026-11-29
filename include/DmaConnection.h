@@ -13,6 +13,7 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
+#include "ObjectPolicy.h"
 #include "cdl5-dma-proxy.h"
 
 struct DmaParameters
@@ -30,10 +31,7 @@ struct DmaParameters
 class DmaConnection final
 {
 public:
-    DmaConnection(const DmaConnection &) = delete;
-    DmaConnection &operator=(const DmaConnection &) = delete;
-    DmaConnection(DmaConnection &&) = delete;
-    DmaConnection &operator=(DmaConnection &&) = delete;
+    DISABLE_COPY_MOVE(DmaConnection)
 
     static std::shared_ptr<DmaConnection> open(const DmaParameters &params)
     {
@@ -118,3 +116,6 @@ private:
     std::size_t registerBytes_ = 0;
     __u32 capacity_ = 0;
 };
+
+static_assert(ValueObject<DmaParameters>);
+static_assert(StationaryObject<DmaConnection>);

@@ -43,6 +43,23 @@ if(CDL5_WITH_DMA)
         "${CMAKE_CURRENT_SOURCE_DIR}/include/DmaConnection.h"
         "${CMAKE_CURRENT_SOURCE_DIR}/include/DmaHandle.h")
     target_link_libraries(Cdl5Dma PUBLIC Lidar::HandleCore)
+    # 较早的 HandleCore 固定提交尚未导出分类头目标。
+    if(TARGET Lidar::ObjectPolicy)
+        target_link_libraries(Cdl5Dma PUBLIC Lidar::ObjectPolicy)
+    else()
+        if(FETCHCONTENT_SOURCE_DIR_LIDAR_ALGORITHM)
+            set(policy_include "${FETCHCONTENT_SOURCE_DIR_LIDAR_ALGORITHM}/include")
+        elseif(NOT TARGET Lidar::Algorithm)
+            FetchContent_Declare(lidar_object_policy
+                URL https://raw.githubusercontent.com/Lateef-ZHOU/Algorithm/49408fc195df20066fb84e251ef1f5b6ae22944d/include/ObjectPolicy.h
+                URL_HASH SHA256=3654afc7d03beaf3805ecb384245134d928dcee2a62617dc011f9191f30e1c95
+                DOWNLOAD_NO_EXTRACT TRUE)
+            FetchContent_MakeAvailable(lidar_object_policy)
+            set(policy_include "${lidar_object_policy_SOURCE_DIR}")
+        endif()
+        target_include_directories(Cdl5Dma PUBLIC
+            "$<IF:$<TARGET_EXISTS:Lidar::Algorithm>,$<TARGET_PROPERTY:Lidar::Algorithm,INTERFACE_INCLUDE_DIRECTORIES>,${policy_include}>")
+    endif()
     target_compile_definitions(Cdl5Dma PUBLIC QT_NO_KEYWORDS _FILE_OFFSET_BITS=64)
     target_compile_options(Cdl5Dma PRIVATE -Wall -Wextra -Wpedantic -Werror)
 endif()
