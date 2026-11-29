@@ -83,12 +83,6 @@ public:
         }
         return this->parametersForModel(accumSec);
     }
-    // 停采命令（累积 0 秒）与当前 run 无关：断开或停止时由 Device 无条件发出。
-    std::vector<std::vector<unsigned char>> stopCommands() const override
-    {
-        const auto command = Cdl5::command(0);
-        return {{command.cbegin(), command.cend()}};
-    }
     Q_INVOKABLE QVariantMap chartParameters(int channel = 0) const
     {
         const auto specification = []<class Range, class Frequency>(QString name, int rangeMask) {
