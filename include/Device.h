@@ -1,4 +1,5 @@
 #pragma once
+#include "ObjectPolicy.h"
 #include <filesystem>
 #include <vector>
 #include <string>
@@ -154,7 +155,8 @@ private:
 
     void PreDestruction() noexcept final
     {
-        static_assert(FinalDevice<Cdl5Device, decltype(&Cdl5Device::PreDestruction)>);
+        static_assert(FinalLifecycleLayer<Cdl5Device, decltype(&Cdl5Device::PreDestruction),
+                                          HandleBase, DeviceBase>);
         Base::PreDestruction();
     }
 };
