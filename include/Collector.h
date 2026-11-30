@@ -117,10 +117,9 @@ public:
     Cdl5Collector(const DAQParamsKey &, int seconds, Runtime timing = {})
         : DAQCollector(std::move(timing)), accumSec(seconds) {}
     const int accumSec;
-    template<class Storage = Cdl5Collector>
-    [[nodiscard]] std::shared_ptr<Storage> makeSelf() const
+    [[nodiscard]] std::shared_ptr<Cdl5Collector> makeSelf() const
     {
-        return std::make_shared<Storage>(static_cast<const DAQParamsKey &>(*this), accumSec, runtime);
+        return std::make_shared<Cdl5Collector>(static_cast<const DAQParamsKey &>(*this), accumSec, runtime);
     }
 
     int timeoutMs() const override { return (accumSec + 5) * 1000; }
