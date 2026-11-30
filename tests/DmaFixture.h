@@ -30,7 +30,7 @@ void prepare()
 {
     for (int i=0;i<1024;++i) regs[i]=0;
     regs[0x84/4]=(quint32(Cdl5::Profile)<<28)|(quint32(Cdl5::Lanes)<<24)|(quint32(Cdl5::Rows)<<8)|Cdl5::Columns;
-    regs[0x0c/4]=7;
+    regs[0x0c/4]=(1u << Cdl5::Channels) - 1;
     regs[0x1c/4]=250000000 / Cdl5::RateHz;
     regs[0x24/4]=0xff8;
     source=QByteArray((Cdl5::Rows*Cdl5::Columns+1)*32,Qt::Uninitialized);
