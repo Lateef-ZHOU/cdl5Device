@@ -90,6 +90,8 @@ void verifySaved(const QJsonObject &saved, const QJsonObject &profile, const QBy
         const int count = gateCounts[channel];
         const auto name = QString::fromLatin1(channelNames[channel]);
         check(data.value("name").toString() == name && wind.value("name").toString() == name, "channel order");
+        check(data.value("startWind").toDouble() == -50.6475 && data.value("windStep").toDouble() == 0.756836
+              && !data.contains("winds"), "all saved wind axes use a linear start and step");
         const auto rows = data.value("spectrum").toArray();
         check(rows.size() == count && data.value("radialWind").toArray().size() == count
               && data.value("cnr").toArray().size() == count && wind.value("verticalSpeed").toArray().size() == count,

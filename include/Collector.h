@@ -19,6 +19,7 @@ inline constexpr int SampleRateHz = 500000000;
 inline constexpr int FftLength = 512;
 inline constexpr double BinMHz = SampleRateHz / 1000000.0 / FftLength;
 inline constexpr double WavelengthM = 1550e-9;
+inline constexpr double WindPerMHz = WavelengthM * 1'000'000.0 / 2.0;
 // PL 0x26111901 的起始 bin：频率轴第 i 列 = (FirstBin + i)·BinMHz；帧头起始 bin 不符即拒收该帧。
 inline constexpr int FirstBin = 15;
 
@@ -43,31 +44,9 @@ constexpr std::array<double, MixedGateCount + 1> mixedRangeEdges()
 static_assert(Cdl5::GateSpacingM == std::array{6, 15, 30, 60}, "通道名须与门宽一致");
 // 频率轴三路共用；距离轴按门宽区分，混合通道用 421 点表。
 using Cdl5Frequency = LinearMapping<Cdl5::FirstBin * Cdl5::BinMHz, Cdl5::BinMHz, Cdl5::Columns>;
-// 频率 → 风速按验收口径分段：0–200 MHz 用 (f−80)/1.29，200–250 MHz 折回 (f−330)/1.29。
-// 换到下标域后曲线在 f=200 处有跳变（约 bin 189.8），不是单调表；风速值是映射不是轴，
-// 用 TableMapping 交给族基，轴仍用 NonLinearMapping 保证单调。
-namespace Cdl5WindDetail
-{
-inline constexpr double Divisor = 1.29;
-inline constexpr double UpperBandOffsetMHz = 330.0;
-
-[[nodiscard]] constexpr double velocityAtBin(const double bin) noexcept
-{
-    const double f = (Cdl5::FirstBin + bin) * Cdl5::BinMHz;
-    return (f <= 200.0 ? f - Cdl5::ZeroWindReferenceMHz : f - UpperBandOffsetMHz) / Divisor;
-}
-} // namespace Cdl5WindDetail
-
-constexpr std::array<double, Cdl5::Columns + 1> cdl5WindTable()
-{
-    std::array<double, Cdl5::Columns + 1> table{};
-    for (int i = 0; i < Cdl5::Columns; ++i)
-        table[i] = Cdl5WindDetail::velocityAtBin(static_cast<double>(i));
-    table[Cdl5::Columns] = table[Cdl5::Columns - 1]; // 表尾供插值取上界；落盘只写前 count 项
-    return table;
-}
-
-using Cdl5Wind = TableMapping<cdl5WindTable>;
+// 单站多普勒换算，沿用本机频移向上取正。两轴共用同一频率起点、步长和点数。
+using Cdl5Wind = LinearMapping<(Cdl5Frequency::start - Cdl5::ZeroWindReferenceMHz) * Cdl5::WindPerMHz,
+    Cdl5Frequency::step * Cdl5::WindPerMHz, Cdl5Frequency::count>;
 
 // 镜面在 480 m：绘图遮蔽镜面之前的门，各门宽对应 480/门宽 个门（只给图页配置用，不进帧类型）。
 inline constexpr int Cdl5MirrorM = 480;
