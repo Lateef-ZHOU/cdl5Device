@@ -49,7 +49,7 @@ public:
             throw std::system_error(EINVAL, std::generic_category(), "invalid DMA mapping parameters");
 
         // 先交给 RAII；后面的 ioctl/open/mmap 任一步失败都释放已经取得的资源。
-        auto conn = std::shared_ptr<DmaConnection>(new DmaConnection);
+        auto conn = std::shared_ptr<DmaConnection>(new DmaConnection, [](DmaConnection *p) { delete p; });
         conn->dmaFd_ = ::open(params.dmaDevice.c_str(), O_RDONLY | O_CLOEXEC);
         if (conn->dmaFd_ < 0)
         {
@@ -84,15 +84,6 @@ public:
         return conn;
     }
 
-    ~DmaConnection()
-    {
-        // 将来增加 DMA 执行后，所属 Handle 必须先停止传输及回调，再释放连接。
-        if (mapping_ != MAP_FAILED)
-            ::munmap(mapping_, registerOffset_ + registerBytes_);
-        if (dmaFd_ >= 0)
-            ::close(dmaFd_);
-    }
-
     // 借用口：调用方不得 close/munmap，不得在连接寿命之外保存地址或 fd。
     int dmaDescriptor() const noexcept { return dmaFd_; }
     std::uint32_t capacity() const noexcept { return capacity_; }
@@ -104,6 +95,16 @@ public:
 
 private:
     DmaConnection() = default;
+
+    ~DmaConnection()
+    {
+        // 将来增加 DMA 执行后，所属 Handle 必须先停止传输及回调，再释放连接。
+        if (mapping_ != MAP_FAILED)
+            ::munmap(mapping_, registerOffset_ + registerBytes_);
+        if (dmaFd_ >= 0)
+            ::close(dmaFd_);
+    }
+
     [[noreturn]] static void fail(const char *operation)
     {
         const int code = errno;
@@ -118,4 +119,4 @@ private:
 };
 
 static_assert(ValueObject<DmaParameters>);
-static_assert(StationaryObject<DmaConnection>);
+static_assert(RestrictedStationaryObject<DmaConnection>);

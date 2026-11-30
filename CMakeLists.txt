@@ -51,8 +51,8 @@ if(CDL5_WITH_DMA)
             set(policy_include "${FETCHCONTENT_SOURCE_DIR_LIDAR_ALGORITHM}/include")
         elseif(NOT TARGET Lidar::Algorithm)
             FetchContent_Declare(lidar_object_policy
-                URL https://raw.githubusercontent.com/Lateef-ZHOU/Algorithm/49408fc195df20066fb84e251ef1f5b6ae22944d/include/ObjectPolicy.h
-                URL_HASH SHA256=3654afc7d03beaf3805ecb384245134d928dcee2a62617dc011f9191f30e1c95
+                URL https://raw.githubusercontent.com/Lateef-ZHOU/Algorithm/538107b0dd682407c66a055a55748c4649dcc797/include/ObjectPolicy.h
+                URL_HASH SHA256=508040cac94210afab330f5fd25f93f39adef6610ab2a5d55f2491cae2e9e821
                 DOWNLOAD_NO_EXTRACT TRUE)
             FetchContent_MakeAvailable(lidar_object_policy)
             set(policy_include "${lidar_object_policy_SOURCE_DIR}")

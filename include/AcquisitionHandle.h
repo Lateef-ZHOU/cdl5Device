@@ -3,6 +3,7 @@
 #include <format>
 // SPDX-License-Identifier: GPL-2.0
 #pragma once
+#include <type_traits>
 #include <functional>
 #include <atomic>
 #include <cerrno>
@@ -29,7 +30,6 @@ class Cdl5DmaHandle : public DmaHandle
     Q_OBJECT
 public:
     using DmaHandle::DmaHandle;
-    ~Cdl5DmaHandle() override = default;
     static DmaParameters parameters(std::string path = "/dev/cdl5_dma_proxy")
     {
         return {std::move(path), "/dev/mem", 0x80002000, 4096};
@@ -37,6 +37,10 @@ public:
 Q_SIGNALS:
     void logMessage(const std::string &message) const override;
     void connectionChanged(HandleCore::ResourcePhase connected) override;
+
+
+protected:
+    ~Cdl5DmaHandle() override = default;
 
 private:
     using Clock = std::chrono::steady_clock;
@@ -221,3 +225,5 @@ private:
     mutable std::condition_variable wake_;
     mutable std::optional<int> pending_; // -1 closes, 0 cancels, >0 starts; latest owner request wins.
 };
+
+static_assert(!std::is_destructible_v<Cdl5DmaHandle>);
