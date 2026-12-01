@@ -144,8 +144,8 @@ void verify()
                         && (*expected.cnr)[k] == decoded[0].cnr[k];
         check(same, "wind and CNR fit the denoised spectrum, not the saved raw spectrum");
     }
-    static_assert(Cdl5MixedRange::at(239) == 3585 && Cdl5MixedRange::at(240) == 3600
-        && Cdl5MixedRange::at(241) == 3660 && Cdl5MixedRange::at(419) == 14340
+    static_assert(Cdl5MixedFrame::rowAxis.at(239) == 3585 && Cdl5MixedFrame::rowAxis.at(240) == 3600
+        && Cdl5MixedFrame::rowAxis.at(241) == 3660 && Cdl5MixedFrame::rowAxis.at(419) == 14340
         && Cdl5MixedRange::stop == 14400);
     check(result->frameTime() == stamp && retry->frameTime() == RxTime{}, "first packet stamp and fresh retry");
     static_assert(std::tuple_size_v<C::Frame> == 3);
@@ -163,7 +163,7 @@ void verify()
             check(c.name == channelNames[index]
                 && RangeT::count == (index == 2 ? 420 : 240) && FrequencyT::count == Cdl5::Columns
                 && FrequencyT::start == 15 * Cdl5::BinMHz && FrequencyT::step == Cdl5::BinMHz
-                && RangeT::at(0) == 0 && RangeT::uniform == (index < 2), "static channel specification");
+                && RangeT{}.at(0) == 0 && RangeT::uniform == (index < 2), "static channel specification");
             check(c.cnr->size() == c.radialWind->size()
                   && c.cnr->size() == static_cast<std::size_t>(RangeT::count),
                   "processing ran for every published gate");
@@ -226,7 +226,7 @@ int main(int argc, char **argv)
         check(profile && profile->size() == static_cast<std::size_t>(Range::count),
               "wind profile has one vector per gate");
         for (int gate = 0; gate < Range::count; ++gate)
-            check(std::abs(profile->position(gate) - Range::at(gate) / 2.0) < 1e-9
+            check(std::abs(profile->position(gate) - Range{}.at(gate) / 2.0) < 1e-9
                     && (*profile)[gate] && std::abs((*profile)[gate]->z() - 2.0) < 1e-9,
                   "every slant range is projected to height and inverted");
     };
@@ -257,7 +257,7 @@ int main(int argc, char **argv)
     // 覆盖零点和原折返点两侧，含跨原折返点那一格内的分数峰位。
     for (const double frequency : {28.0, 80.0, 132.0, 184.0, 199.70703125, 200.0, 200.1953125, 226.0}) {
         const double bin = frequency / Cdl5::BinMHz - Cdl5::FirstBin;
-        check(std::abs(Cdl5Wind::interpolate(bin) - 0.775 * (frequency - 80.0)) < 1e-9,
+        check(std::abs(Cdl5Wind{}.interpolate(bin) - 0.775 * (frequency - 80.0)) < 1e-9,
               "frequency maps to wind with one linear Doppler conversion");
     }
     std::cout << "PASS ADC0 6 m, 30 m and mixed 15/60 m geometry, FP32, retry, chunks and coalesced batches\n";
