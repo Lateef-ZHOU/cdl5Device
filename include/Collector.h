@@ -59,19 +59,19 @@ using Cdl5SixRange = Cdl5Range<Cdl5::GateSpacingM[0]>;
 using Cdl5ThirtyRange = Cdl5Range<Cdl5::GateSpacingM[2]>;
 using Cdl5MixedRange = NonLinearMapping<Cdl5::mixedRangeEdges>;
 static_assert(Cdl5MixedRange::count == Cdl5::MixedGateCount);
-using Cdl5SixFrame = Grid2D<Cdl5SixRange, Cdl5Frequency, Cdl5Wind>;
-using Cdl5ThirtyFrame = Grid2D<Cdl5ThirtyRange, Cdl5Frequency, Cdl5Wind>;
-using Cdl5MixedFrame = Grid2D<Cdl5MixedRange, Cdl5Frequency, Cdl5Wind>;
+using Cdl5SixFrame = PowerSpectrum<Cdl5SixRange, Cdl5Frequency, Cdl5Wind>;
+using Cdl5ThirtyFrame = PowerSpectrum<Cdl5ThirtyRange, Cdl5Frequency, Cdl5Wind>;
+using Cdl5MixedFrame = PowerSpectrum<Cdl5MixedRange, Cdl5Frequency, Cdl5Wind>;
 
 template<MappingLike Range>
 struct Cdl5Channel : AcqSaver::WindChannel<Range, Cdl5Frequency, Cdl5Wind>
 {
-    std::shared_ptr<const Grid2D<Range, Cdl5Frequency, Cdl5Wind>> denoised;
+    std::shared_ptr<const PowerSpectrum<Range, Cdl5Frequency, Cdl5Wind>> denoised;
 };
 
 template<MappingLike Range>
-[[nodiscard]] Cdl5Channel<Range> makeCdl5Channel(std::unique_ptr<Grid2D<Range, Cdl5Frequency, Cdl5Wind>> values,
-    std::unique_ptr<Grid2D<Range, Cdl5Frequency, Cdl5Wind>> denoisedValues, const char *name)
+[[nodiscard]] Cdl5Channel<Range> makeCdl5Channel(std::unique_ptr<PowerSpectrum<Range, Cdl5Frequency, Cdl5Wind>> values,
+    std::unique_ptr<PowerSpectrum<Range, Cdl5Frequency, Cdl5Wind>> denoisedValues, const char *name)
 {
     auto radial = RadialWindCalculation::Calc(*denoisedValues);
     return {{name ? name : "", std::move(values), std::move(radial.ws), std::move(radial.cnr)}, std::move(denoisedValues)};

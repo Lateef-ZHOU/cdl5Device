@@ -38,7 +38,7 @@ template <double Zero>
 using PeakWind = LinearMapping<(Cdl5::FirstBin * Cdl5::BinMHz - Zero) * Cdl5::WindPerMHz,
     Cdl5::BinMHz * Cdl5::WindPerMHz, 128>;
 template <double Zero>
-using PeakSpectrum = Grid2D<PeakRange, PeakFrequency, PeakWind<Zero>>;
+using PeakSpectrum = PowerSpectrum<PeakRange, PeakFrequency, PeakWind<Zero>>;
 template <double Zero>
 using PeakChannel = AcqSaver::WindChannel<PeakRange, PeakFrequency, PeakWind<Zero>>;
 
