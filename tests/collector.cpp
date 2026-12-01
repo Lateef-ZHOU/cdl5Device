@@ -146,7 +146,7 @@ void verify()
     }
     static_assert(Cdl5MixedFrame::rowAxis.at(239) == 3585 && Cdl5MixedFrame::rowAxis.at(240) == 3600
         && Cdl5MixedFrame::rowAxis.at(241) == 3660 && Cdl5MixedFrame::rowAxis.at(419) == 14340
-        && Cdl5MixedRange::stop == 14400);
+        && Cdl5MixedFrame::rowAxis.at(Cdl5MixedRange::count) == 14400);
     check(result->frameTime() == stamp && retry->frameTime() == RxTime{}, "first packet stamp and fresh retry");
     static_assert(std::tuple_size_v<C::Frame> == 3);
     // 各路风速、CNR 和原始功率谱使用同一份静态通道规格。
