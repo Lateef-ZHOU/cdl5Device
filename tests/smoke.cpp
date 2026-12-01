@@ -71,8 +71,10 @@ int main(int argc, char **argv)
                 const auto barbs = charts.at(channel * 3 + 2)->property("contentItem").value<QObject *>();
                 if (!surface || !radial || !barbs) return 12;
                 const auto positions = radial->property("specification").toMap();
+                const auto heights = barbs->property("configuration").toMap();
                 if (positions["rows"].toInt() != rows
-                    || barbs->property("configuration").toMap()["maxHeight"].toInt() != (mixed ? 13920 : (240 - masks[channel]) * steps[channel]))
+                    || !heights.contains("minHeight") || heights.value("minHeight").toDouble() != 0.0
+                    || heights.value("maxHeight").toInt() != (mixed ? 13920 : (240 - masks[channel]) * steps[channel]))
                     return 13;
                 if (mixed) {
                     const auto edges = positions["rangeEdges"].value<StaticRangeEdges>().values;
