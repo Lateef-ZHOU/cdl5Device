@@ -163,7 +163,7 @@ void verify()
             check(c.name == channelNames[index]
                 && RangeT::count == (index == 2 ? 420 : 240) && FrequencyT::count == Cdl5::Columns
                 && FrequencyT::start == 15 * Cdl5::BinMHz && FrequencyT::step == Cdl5::BinMHz
-                && RangeT{}.at(0) == 0 && RangeT::uniform == (index < 2), "static channel specification");
+                && RangeT{}.at(0) == 0 && LinearMappingLike<RangeT> == (index < 2), "static channel specification");
             check(c.cnr->size() == c.radialWind->size()
                   && c.cnr->size() == static_cast<std::size_t>(RangeT::count),
                   "processing ran for every published gate");
@@ -253,7 +253,7 @@ int main(int argc, char **argv)
           && std::abs((*outside.radialWind)[0] - 0.775 * (83 * 500.0 / 512 - 1)) < 0.02 && (*wind.cnr)[0] == (*outside.cnr)[0]
           && std::abs((*wind.cnr)[0] - 10 * std::log10(std::sqrt(2 * std::numbers::pi) * 90 / 256)) < 0.02,
           "known peak, real bin offset, out-of-band reference still converts wind");
-    static_assert(Cdl5Wind::uniform && Cdl5Wind::count == Cdl5Frequency::count);
+    static_assert(LinearMappingLike<Cdl5Wind> && Cdl5Wind::count == Cdl5Frequency::count);
     // 覆盖零点和原折返点两侧，含跨原折返点那一格内的分数峰位。
     for (const double frequency : {28.0, 80.0, 132.0, 184.0, 199.70703125, 200.0, 200.1953125, 226.0}) {
         const double bin = frequency / Cdl5::BinMHz - Cdl5::FirstBin;
