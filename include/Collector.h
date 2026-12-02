@@ -1,5 +1,6 @@
 #pragma once
 #include <array>
+#include <cstddef>
 #include <vector>
 #include <cstring>
 #include <memory>
@@ -31,8 +32,9 @@ static_assert((Rows * NearGateWidth) % FarGateWidth == 0);
 inline constexpr int FirstFarGate = Rows * NearGateWidth / FarGateWidth;
 inline constexpr int MixedGateCount = Rows + (Rows - FirstFarGate);
 // 混合通道的 421 点边界表，类型签名只包含生成器类型。
-struct MixedRangeTable final : TableGenerator<MixedRangeTable, MixedGateCount + 1>
+struct MixedRangeTable final
 {
+    static constexpr std::size_t size = MixedGateCount + 1;
     [[nodiscard]] static consteval std::array<double, size> makeCoordinates() noexcept
     {
         std::array<double, size> edges{};
