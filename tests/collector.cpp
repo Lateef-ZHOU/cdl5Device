@@ -161,11 +161,11 @@ void verify()
             static_assert(std::same_as<RangeT, typename WindT::AxisType>
                 && std::same_as<RangeT, typename CnrT::AxisType>);
             check(c.name == channelNames[index]
-                && RangeT::count == (index == 2 ? 420 : 240) && FrequencyT::count == Cdl5::Columns
+                && RangeT::count == (index == 2 ? 420u : 240u) && FrequencyT::count == Cdl5::Columns
                 && FrequencyT::start == 15 * Cdl5::BinMHz && FrequencyT::step == Cdl5::BinMHz
                 && RangeT{}.at(0) == 0 && LinearMappingLike<RangeT> == (index < 2), "static channel specification");
             check(c.cnr->size() == c.radialWind->size()
-                  && c.cnr->size() == static_cast<std::size_t>(RangeT::count),
+                  && c.cnr->size() == RangeT::count,
                   "processing ran for every published gate");
             ++index;
         };
@@ -223,9 +223,9 @@ int main(int argc, char **argv)
             grid[i] = {WorldModel(i * 90.0, 30.0), std::move(speeds)};
         }
         const auto profile = WindProfile::Calc<Range>(grid, RxTime{});
-        check(profile && profile->size() == static_cast<std::size_t>(Range::count),
+        check(profile && profile->size() == Range::count,
               "wind profile has one vector per gate");
-        for (int gate = 0; gate < Range::count; ++gate)
+        for (std::size_t gate = 0; gate < Range::count; ++gate)
             check(std::abs(profile->position(gate) - Range{}.at(gate) / 2.0) < 1e-9
                     && (*profile)[gate] && std::abs((*profile)[gate]->z() - 2.0) < 1e-9,
                   "every slant range is projected to height and inverted");
