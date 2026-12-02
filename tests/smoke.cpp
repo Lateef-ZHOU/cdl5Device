@@ -65,6 +65,7 @@ int main(int argc, char **argv)
                 const bool mixed = channel == 1;
                 constexpr std::array masks{80, 32, 16}; // 镜面 480 m：6/15/30 m 各遮蔽的门数
                 const int rows = (mixed ? 420 : 240) - masks[channel];
+                const int lastRange = mixed ? 13860 : (rows - 1) * steps[channel];
                 const auto name = QStringLiteral("%1m").arg(steps[channel]);
                 const auto surface = charts.at(channel * 3)->property("contentItem").value<QObject *>();
                 const auto radial = charts.at(channel * 3 + 1)->property("contentItem").value<QObject *>();
@@ -72,13 +73,14 @@ int main(int argc, char **argv)
                 if (!surface || !radial || !barbs) return 12;
                 const auto positions = radial->property("specification").toMap();
                 const auto heights = barbs->property("configuration").toMap();
-                if (positions["rows"].toInt() != rows
+                if (positions["rows"].toInt() != rows || positions["rangeStop"].toInt() != lastRange
                     || !heights.contains("minHeight") || heights.value("minHeight").toDouble() != 0.0
-                    || heights.value("maxHeight").toInt() != (mixed ? 13920 : (240 - masks[channel]) * steps[channel]))
+                    || heights.value("maxHeight").toInt() != lastRange)
                     return 13;
                 if (mixed) {
                     const auto edges = positions["rangeEdges"].value<StaticRangeEdges>().values;
-                    if (edges.size() != 421 - masks[channel] || edges.front() != 0.0 || edges.back() != 14400.0 - 480.0) return 13;
+                    if (edges.size() != static_cast<std::size_t>(rows) || edges.front() != 0.0 || edges.back() != lastRange)
+                        return 13;
                 } else if (positions["rangeStart"].toDouble() != 0 || positions["gateSpacing"].toDouble() != steps[channel])
                     return 13;
                 const auto *surfaceItem = qobject_cast<SurfaceItem *>(surface->property("plot").value<QObject *>());
@@ -92,7 +94,7 @@ int main(int argc, char **argv)
                 const SurfaceAxes::Projection projection(SurfaceCamera{}, QSizeF(800, 600));
                 const auto axes = SurfaceAxes::makeScene(projection, axesGrid, 0, 1, app.font());
                 if (axes.scales[1].title != QStringLiteral("斜距 (m)") || axes.scales[1].low != 0
-                    || axes.scales[1].high != (mixed ? 13860 : (rows - 1) * steps[channel])
+                    || axes.scales[1].high != lastRange
                     || axes.scales[0].title != QStringLiteral("频率 (MHz)")
                     || axes.scales[0].low != 15 * Cdl5::BinMHz || axes.scales[0].high != 254 * Cdl5::BinMHz)
                     return 14;

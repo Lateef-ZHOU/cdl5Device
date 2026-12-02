@@ -31,16 +31,16 @@ inline constexpr int FarGateWidth = GateSpacingM[3];
 static_assert((Rows * NearGateWidth) % FarGateWidth == 0);
 inline constexpr int FirstFarGate = Rows * NearGateWidth / FarGateWidth;
 inline constexpr int MixedGateCount = Rows + (Rows - FirstFarGate);
-// 混合通道的 421 点边界表，类型签名只包含生成器类型。
+// 混合通道的坐标与距离门一一对应，类型签名只包含生成器类型。
 struct MixedRangeTable final
 {
-    static constexpr std::size_t size = MixedGateCount + 1;
+    static constexpr std::size_t size = MixedGateCount;
     [[nodiscard]] static consteval std::array<double, size> makeCoordinates() noexcept
     {
         std::array<double, size> edges{};
         for (int i = 0; i < Rows; ++i)
             edges[i] = RangeStartM + i * NearGateWidth;
-        for (int i = FirstFarGate; i <= Rows; ++i)
+        for (int i = FirstFarGate; i < Rows; ++i)
             edges[Rows + i - FirstFarGate] = RangeStartM + i * FarGateWidth;
         return edges;
     }
@@ -48,7 +48,7 @@ struct MixedRangeTable final
 } // namespace Cdl5
 
 static_assert(Cdl5::GateSpacingM == std::array{6, 15, 30, 60}, "通道名须与门宽一致");
-// 频率轴三路共用；距离轴按门宽区分，混合通道用 421 点表。
+// 频率轴三路共用；距离轴按门宽区分，混合通道用 420 点表。
 using Cdl5Frequency = LinearMapping<Cdl5::FirstBin * Cdl5::BinMHz, Cdl5::BinMHz, Cdl5::Columns>;
 // 单站多普勒换算，沿用本机频移向上取正。两轴共用同一频率起点、步长和点数。
 using Cdl5Wind = LinearMapping<(Cdl5Frequency::start - Cdl5::ZeroWindReferenceMHz) * Cdl5::WindPerMHz,
