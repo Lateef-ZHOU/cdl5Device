@@ -63,7 +63,7 @@ template<int GateWidthM>
 using Cdl5Range = LinearMapping<Cdl5::RangeStartM, static_cast<double>(GateWidthM), Cdl5::Rows>;
 using Cdl5SixRange = Cdl5Range<Cdl5::GateSpacingM[0]>;
 using Cdl5ThirtyRange = Cdl5Range<Cdl5::GateSpacingM[2]>;
-using Cdl5MixedRange = NonLinearMapping<Cdl5::MixedRangeTable>;
+using Cdl5MixedRange = MonotonicTableMapping<Cdl5::MixedRangeTable>;
 static_assert(Cdl5MixedRange::count == Cdl5::MixedGateCount);
 using Cdl5SixFrame = PowerSpectrum<Cdl5SixRange, Cdl5Frequency, Cdl5Wind>;
 using Cdl5ThirtyFrame = PowerSpectrum<Cdl5ThirtyRange, Cdl5Frequency, Cdl5Wind>;
