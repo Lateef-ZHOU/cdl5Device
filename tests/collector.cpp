@@ -65,7 +65,7 @@ std::array<ChannelView, std::tuple_size_v<Cdl5Collector::Frame>> view(const Cdl5
 template<MonotonicMappingLike Range>
 std::optional<LinAlg::Vec3> sampleProfile(const TimedArray1D<Range> &frame, const double height)
 {
-    const double index = Range::indexAt(height / frame.scale);
+    const double index = frame.axis.indexAt(height / frame.scale);
     if (index <= 0.0 || frame.size() == 1) return frame.front();
     if (index >= static_cast<double>(frame.size() - 1)) return frame.back();
     const auto low = static_cast<std::size_t>(index);
