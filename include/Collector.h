@@ -12,6 +12,7 @@
 #include <DAQFamily/DAQFrames.h>
 #include "Cdl5Protocol.h"
 #include "Configuration.h"
+#include "ObjectPolicy.h"
 
 namespace Cdl5 {
 // 500 MSPS、512 点 FFT，波长 1550 nm（λ/2 = 0.775 m/s/MHz）。频移向上取正，与交付上位机的径向风换算一致。
@@ -29,16 +30,19 @@ inline constexpr int FarGateWidth = GateSpacingM[3];
 static_assert((Rows * NearGateWidth) % FarGateWidth == 0);
 inline constexpr int FirstFarGate = Rows * NearGateWidth / FarGateWidth;
 inline constexpr int MixedGateCount = Rows + (Rows - FirstFarGate);
-// 混合通道的 421 点边界表：由 constexpr 函数生成，映射内部静态持有；类型签名只带函数符号。
-constexpr std::array<double, MixedGateCount + 1> mixedRangeEdges()
+// 混合通道的 421 点边界表，类型签名只包含生成器类型。
+struct MixedRangeTable final : TableGenerator<MixedGateCount + 1>
 {
-    std::array<double, MixedGateCount + 1> edges{};
-    for (int i = 0; i < Rows; ++i)
-        edges[i] = RangeStartM + i * NearGateWidth;
-    for (int i = FirstFarGate; i <= Rows; ++i)
-        edges[Rows + i - FirstFarGate] = RangeStartM + i * FarGateWidth;
-    return edges;
-}
+    [[nodiscard]] constexpr std::array<double, size> operator()() const noexcept override
+    {
+        std::array<double, size> edges{};
+        for (int i = 0; i < Rows; ++i)
+            edges[i] = RangeStartM + i * NearGateWidth;
+        for (int i = FirstFarGate; i <= Rows; ++i)
+            edges[Rows + i - FirstFarGate] = RangeStartM + i * FarGateWidth;
+        return edges;
+    }
+};
 } // namespace Cdl5
 
 static_assert(Cdl5::GateSpacingM == std::array{6, 15, 30, 60}, "通道名须与门宽一致");
@@ -57,7 +61,7 @@ template<int GateWidthM>
 using Cdl5Range = LinearMapping<Cdl5::RangeStartM, static_cast<double>(GateWidthM), Cdl5::Rows>;
 using Cdl5SixRange = Cdl5Range<Cdl5::GateSpacingM[0]>;
 using Cdl5ThirtyRange = Cdl5Range<Cdl5::GateSpacingM[2]>;
-using Cdl5MixedRange = NonLinearMapping<Cdl5::mixedRangeEdges>;
+using Cdl5MixedRange = NonLinearMapping<Cdl5::MixedRangeTable>;
 static_assert(Cdl5MixedRange::count == Cdl5::MixedGateCount);
 using Cdl5SixFrame = PowerSpectrum<Cdl5SixRange, Cdl5Frequency, Cdl5Wind>;
 using Cdl5ThirtyFrame = PowerSpectrum<Cdl5ThirtyRange, Cdl5Frequency, Cdl5Wind>;
@@ -197,3 +201,4 @@ private:
     qsizetype received_ = 0;                        // 已收字节，凑满 FrameBytes 即齐
 };
 static_assert(DAQCollectorLike<Cdl5Collector>);
+static_assert(ValueObject<Cdl5::MixedRangeTable>);
