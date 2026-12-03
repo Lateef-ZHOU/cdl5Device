@@ -63,7 +63,7 @@ std::array<ChannelView, std::tuple_size_v<Cdl5Collector::Frame>> view(const Cdl5
     }, collector.channels());
 }
 template<MonotonicMappingLike Range>
-std::optional<LinAlg::Vec3> sampleProfile(const TimedArray1D<Range> &frame, const double height)
+std::optional<LinAlg::ColumnVector<3>> sampleProfile(const TimedArray1D<Range> &frame, const double height)
 {
     const double index = frame.axis.indexAt(height / frame.scale);
     if (index <= 0.0 || frame.size() == 1) return frame.front();
@@ -227,19 +227,19 @@ int main(int argc, char **argv)
               "wind profile has one vector per gate");
         for (std::size_t gate = 0; gate < Range::count; ++gate)
             check(std::abs(profile->position(gate) - Range{}.at(gate) / 2.0) < 1e-9
-                    && (*profile)[gate] && std::abs((*profile)[gate]->z() - 2.0) < 1e-9,
+                    && (*profile)[gate] && std::abs((*profile)[gate]->operator()(2, 0) - 2.0) < 1e-9,
                   "every slant range is projected to height and inverted");
     };
     verifyProfile.operator()<Cdl5SixRange>();
     verifyProfile.operator()<Cdl5ThirtyRange>();
     verifyProfile.operator()<Cdl5MixedRange>();
     WindProfileFrame<Cdl5MixedRange> profile({}, 0.5);
-    profile[239] = LinAlg::Vec3{2, 0, 0};
-    profile[240] = LinAlg::Vec3{4, 0, 0};
+    profile[239] = LinAlg::ColumnVector<3>{2, 0, 0};
+    profile[240] = LinAlg::ColumnVector<3>{4, 0, 0};
     const auto seam = sampleProfile(profile, (profile.position(239) + profile.position(240)) / 2.0);
     const auto exact = sampleProfile(profile, profile.position(240));
-    check(seam && std::abs(seam->x() - 3.0) < 1e-9
-            && exact && exact->x() == 4.0
+    check(seam && std::abs(seam->operator()(0, 0) - 3.0) < 1e-9
+            && exact && exact->operator()(0, 0) == 4.0
             && !sampleProfile(profile, (profile.position(240) + profile.position(241)) / 2.0),
           "interpolation uses the two seam coordinates and preserves missing neighbors");
     const auto peak = []<double Zero>() {
