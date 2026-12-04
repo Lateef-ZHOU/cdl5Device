@@ -1,5 +1,7 @@
 #pragma once
 #include "ObjectPolicy.h"
+#include <algorithm>
+#include <cstddef>
 #include <filesystem>
 #include <vector>
 #include <string>
@@ -9,8 +11,11 @@
 #include "SurfaceItem.h"
 #include "Wind2DItem.h"
 #include <limits>
+#include <memory>
 #include <optional>
 #include <array>
+#include <tuple>
+#include <utility>
 #include <boost/circular_buffer.hpp>
 #include "DAQFamily/AcqSaver.h"
 #include "DAQFamily/DAQFrames.h"
@@ -22,11 +27,46 @@
 #include <PcapForm.h>
 #include "Collector.h"
 
-// Qt 只登记具体结果元组；各项仍指向算法生成的原帧。
+namespace Cdl5 {
+// 显示近段取 15 m 槽，远段从 60 m 槽的 3600 m 门开始。
+inline constexpr int NearGateWidth = GateSpacingM[1];
+inline constexpr int FarGateWidth = GateSpacingM[3];
+static_assert((Rows * NearGateWidth) % FarGateWidth == 0);
+inline constexpr int FirstFarGate = Rows * NearGateWidth / FarGateWidth;
+inline constexpr int MixedGateCount = Rows + (Rows - FirstFarGate);
+
+struct MixedRangeTable final
+{
+    static constexpr std::size_t size = MixedGateCount;
+    [[nodiscard]] static consteval std::array<double, size> makeCoordinates() noexcept
+    {
+        std::array<double, size> coordinates{};
+        for (int i = 0; i < Rows; ++i)
+            coordinates[i] = RangeStartM + i * NearGateWidth;
+        for (int i = FirstFarGate; i < Rows; ++i)
+            coordinates[Rows + i - FirstFarGate] = RangeStartM + i * FarGateWidth;
+        return coordinates;
+    }
+};
+} // namespace Cdl5
+
+// 镜面前的门由图页遮蔽。
+inline constexpr int Cdl5MirrorM = 480;
+template<int GateWidthM>
+inline constexpr int Cdl5MirrorMask = Cdl5MirrorM / GateWidthM;
+
+using Cdl5MixedRange = MonotonicTableMapping<Cdl5::MixedRangeTable>;
+using Cdl5MixedFrame = PowerSpectrum<Cdl5MixedRange, Cdl5Frequency, Cdl5Wind>;
+using Cdl5MixedChannel = Cdl5Channel<Cdl5MixedRange>;
+static_assert(Cdl5MixedRange::count == Cdl5::MixedGateCount);
+static_assert(ValueObject<Cdl5::MixedRangeTable>);
+
+// Qt 图页接收 6 m、30 m 和 15/60 m 拼接视图。
 using Cdl5Profiles = std::tuple<AcqSaver::ProfileChannel<Cdl5SixRange>,
     AcqSaver::ProfileChannel<Cdl5ThirtyRange>,
     AcqSaver::ProfileChannel<Cdl5MixedRange>>;
-using Cdl5Channels = std::shared_ptr<const Cdl5Collector::Frame>;
+using Cdl5DisplayFrame = std::tuple<Cdl5SixChannel, Cdl5ThirtyChannel, Cdl5MixedChannel>;
+using Cdl5Channels = std::shared_ptr<const Cdl5DisplayFrame>;
 struct Cdl5ChannelsQml {
     Q_GADGET
     QML_FOREIGN(Cdl5Channels)
@@ -88,7 +128,7 @@ public:
     {
         const auto specification = []<class Range, class Frequency>(QString name, int rangeMask) {
             auto result = DAQChartSpecification::make<Range, Frequency>(-90, 90, std::numeric_limits<float>::max(), rangeMask);
-            result.insert("channels", static_cast<int>(std::tuple_size_v<Cdl5Collector::Frame>));
+            result.insert("channels", static_cast<int>(std::tuple_size_v<Cdl5DisplayFrame>));
             result.insert("channelName", name);
             result.insert("cnrMin", -50);
             result.insert("cnrMax", 50);
@@ -123,9 +163,30 @@ public Q_SLOTS:
     }
     void cancelTest() noexcept { Base::cancelTest(); }
 private:
+    template<class Mixed, class Near, class Far, class... Args>
+    [[nodiscard]] static std::shared_ptr<Mixed> makeMixedDisplay(const std::shared_ptr<const Near> &nearSegment,
+        const std::shared_ptr<const Far> &farSegment, Args &&...args)
+    {
+        if (!nearSegment && !farSegment) return {};
+        auto result = std::make_shared<Mixed>(std::forward<Args>(args)...);
+        const auto width = static_cast<std::ptrdiff_t>(result->size() / Cdl5::MixedGateCount);
+        if (nearSegment)
+            std::copy(nearSegment->begin(), nearSegment->end(), result->begin());
+        if (farSegment)
+            std::copy(farSegment->begin() + Cdl5::FirstFarGate * width, farSegment->end(),
+                      result->begin() + Cdl5::Rows * width);
+        return result;
+    }
+
     void onConsume(const std::shared_ptr<const Cdl5Collector> &frame) override
     {
-        Q_EMIT this->channelsReady(std::make_shared<const Cdl5Collector::Frame>(frame->channels()));
+        const auto &[six, fifteen, thirty, sixty] = frame->channels();
+        Cdl5MixedChannel display{{fifteen.name,
+            makeMixedDisplay<Cdl5MixedFrame>(fifteen.spectrum, sixty.spectrum),
+            makeMixedDisplay<Array1D<Cdl5MixedRange>>(fifteen.radialWind, sixty.radialWind),
+            makeMixedDisplay<Array1D<Cdl5MixedRange>>(fifteen.cnr, sixty.cnr)},
+            makeMixedDisplay<Cdl5MixedFrame>(fifteen.denoised, sixty.denoised)};
+        Q_EMIT this->channelsReady(std::make_shared<const Cdl5DisplayFrame>(six, thirty, std::move(display)));
         const auto card = this->objectName().toStdString();
         std::apply([&](const auto &...ch) {
             AcqSaver::saveWind(frame->frameTime(), card, {frame->accumSec, frame->runtime}, ch...);
@@ -142,10 +203,17 @@ private:
             return AcqSaver::ProfileChannel<Range>{std::get<decltype(index)::value>(frame->channels()).name,
                 WindProfile::Calc<Range>(inputs, frame->frameTime())};
         };
-        Cdl5Profiles profiles{invert(std::integral_constant<std::size_t, 0>{}),
-                              invert(std::integral_constant<std::size_t, 1>{}),
-                              invert(std::integral_constant<std::size_t, 2>{})};
-        Q_EMIT this->profilesReady(profiles);
+        const auto profiles = std::tuple{invert(std::integral_constant<std::size_t, 0>{}),
+                                         invert(std::integral_constant<std::size_t, 1>{}),
+                                         invert(std::integral_constant<std::size_t, 2>{}),
+                                         invert(std::integral_constant<std::size_t, 3>{})};
+        const auto &nearProfile = std::get<1>(profiles).profile;
+        const auto &farProfile = std::get<3>(profiles).profile;
+        const double scale = nearProfile ? nearProfile->scale : (farProfile ? farProfile->scale : 0.0);
+        const Cdl5Profiles displayProfiles{std::get<0>(profiles), std::get<2>(profiles),
+            AcqSaver::ProfileChannel<Cdl5MixedRange>{fifteen.name,
+                makeMixedDisplay<WindProfileFrame<Cdl5MixedRange>>(nearProfile, farProfile, frame->frameTime(), scale)}};
+        Q_EMIT this->profilesReady(displayProfiles);
         std::apply([&](const auto &...ch) {
             AcqSaver::saveProfile(frame->frameTime(), card, {frame->accumSec, frame->runtime}, ch...);
         }, profiles);

@@ -6,6 +6,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <tuple>
 #include <utility>
 #include <QString>
 #include "DAQFamily/AcqSaver.h"
@@ -25,49 +26,25 @@ inline constexpr double WindPerMHz = WavelengthM * 1'000'000.0 / 2.0;
 // PL 0x26111901 的起始 bin：频率轴第 i 列 = (FirstBin + i)·BinMHz；帧头起始 bin 不符即拒收该帧。
 inline constexpr int FirstBin = 15;
 
-// 第四个硬件槽只提供远段。近段覆盖 240 × 15 m，切换处正好是 60 m 槽的下标 60。
-inline constexpr int NearGateWidth = GateSpacingM[1];
-inline constexpr int FarGateWidth = GateSpacingM[3];
-static_assert((Rows * NearGateWidth) % FarGateWidth == 0);
-inline constexpr int FirstFarGate = Rows * NearGateWidth / FarGateWidth;
-inline constexpr int MixedGateCount = Rows + (Rows - FirstFarGate);
-// 混合通道的坐标与距离门一一对应，类型签名只包含生成器类型。
-struct MixedRangeTable final
-{
-    static constexpr std::size_t size = MixedGateCount;
-    [[nodiscard]] static consteval std::array<double, size> makeCoordinates() noexcept
-    {
-        std::array<double, size> edges{};
-        for (int i = 0; i < Rows; ++i)
-            edges[i] = RangeStartM + i * NearGateWidth;
-        for (int i = FirstFarGate; i < Rows; ++i)
-            edges[Rows + i - FirstFarGate] = RangeStartM + i * FarGateWidth;
-        return edges;
-    }
-};
 } // namespace Cdl5
 
 static_assert(Cdl5::GateSpacingM == std::array{6, 15, 30, 60}, "通道名须与门宽一致");
-// 频率轴三路共用；距离轴按门宽区分，混合通道用 420 点表。
+// 四槽共用频率轴，距离轴按各槽门宽确定。
 using Cdl5Frequency = LinearMapping<Cdl5::FirstBin * Cdl5::BinMHz, Cdl5::BinMHz, Cdl5::Columns>;
 // 单站多普勒换算，沿用本机频移向上取正。两轴共用同一频率起点、步长和点数。
 using Cdl5Wind = LinearMapping<(Cdl5Frequency::start - Cdl5::ZeroWindReferenceMHz) * Cdl5::WindPerMHz,
     Cdl5Frequency::step * Cdl5::WindPerMHz, Cdl5Frequency::count>;
 
-// 镜面在 480 m：绘图遮蔽镜面之前的门，各门宽对应 480/门宽 个门（只给图页配置用，不进帧类型）。
-inline constexpr int Cdl5MirrorM = 480;
-template<int GateWidthM>
-inline constexpr int Cdl5MirrorMask = Cdl5MirrorM / GateWidthM;
-
 template<int GateWidthM>
 using Cdl5Range = LinearMapping<Cdl5::RangeStartM, static_cast<double>(GateWidthM), Cdl5::Rows>;
 using Cdl5SixRange = Cdl5Range<Cdl5::GateSpacingM[0]>;
+using Cdl5FifteenRange = Cdl5Range<Cdl5::GateSpacingM[1]>;
 using Cdl5ThirtyRange = Cdl5Range<Cdl5::GateSpacingM[2]>;
-using Cdl5MixedRange = MonotonicTableMapping<Cdl5::MixedRangeTable>;
-static_assert(Cdl5MixedRange::count == Cdl5::MixedGateCount);
+using Cdl5SixtyRange = Cdl5Range<Cdl5::GateSpacingM[3]>;
 using Cdl5SixFrame = PowerSpectrum<Cdl5SixRange, Cdl5Frequency, Cdl5Wind>;
+using Cdl5FifteenFrame = PowerSpectrum<Cdl5FifteenRange, Cdl5Frequency, Cdl5Wind>;
 using Cdl5ThirtyFrame = PowerSpectrum<Cdl5ThirtyRange, Cdl5Frequency, Cdl5Wind>;
-using Cdl5MixedFrame = PowerSpectrum<Cdl5MixedRange, Cdl5Frequency, Cdl5Wind>;
+using Cdl5SixtyFrame = PowerSpectrum<Cdl5SixtyRange, Cdl5Frequency, Cdl5Wind>;
 
 template<MappingLike Range>
 struct Cdl5Channel : AcqSaver::WindChannel<Range, Cdl5Frequency, Cdl5Wind>
@@ -76,15 +53,16 @@ struct Cdl5Channel : AcqSaver::WindChannel<Range, Cdl5Frequency, Cdl5Wind>
 };
 
 using Cdl5SixChannel = Cdl5Channel<Cdl5SixRange>;
+using Cdl5FifteenChannel = Cdl5Channel<Cdl5FifteenRange>;
 using Cdl5ThirtyChannel = Cdl5Channel<Cdl5ThirtyRange>;
-using Cdl5MixedChannel = Cdl5Channel<Cdl5MixedRange>;
+using Cdl5SixtyChannel = Cdl5Channel<Cdl5SixtyRange>;
 
-// 线帧保持四个 FP32 槽。收齐后解出两个均匀通道和一个拼接通道。
+// 四个 FP32 槽依次解成四路完整的均匀通道。
 class Cdl5Collector final
     : public DAQCollector
 {
 public:
-    using Frame = std::tuple<Cdl5SixChannel, Cdl5ThirtyChannel, Cdl5MixedChannel>;
+    using Frame = std::tuple<Cdl5SixChannel, Cdl5FifteenChannel, Cdl5ThirtyChannel, Cdl5SixtyChannel>;
     [[nodiscard]] const Frame &channels() const noexcept { return *frame_; }
     [[nodiscard]] bool settled() const override { return frame_.has_value(); }
 
@@ -153,9 +131,9 @@ private:
         return {{name ? name : "", std::move(values), std::move(radial.ws), std::move(radial.cnr)}, std::move(denoised)};
     }
 
-    // 从硬件帧直接填最终谱。混合谱近段取 15 m 槽，远段取 60 m 槽。
+    // 从硬件帧直接填四路谱。
     // 原谱进 spectrum（落盘），去本底谱进 denoised（绘图与两段拟合的输入）。
-    // 本底 = 各槽第一个距离门（镜面之前）；混合通道远段用 60 m 槽自己的首门。
+    // 本底取各槽第一个距离门（镜面之前）。
     Frame decode() const
     {
         const char *const data = raw_.get();
@@ -163,8 +141,10 @@ private:
         auto sixDenoised = std::make_unique<Cdl5SixFrame>();
         auto thirty = std::make_unique<Cdl5ThirtyFrame>();
         auto thirtyDenoised = std::make_unique<Cdl5ThirtyFrame>();
-        auto fifteen = std::make_unique<Cdl5MixedFrame>();
-        auto fifteenDenoised = std::make_unique<Cdl5MixedFrame>();
+        auto fifteen = std::make_unique<Cdl5FifteenFrame>();
+        auto fifteenDenoised = std::make_unique<Cdl5FifteenFrame>();
+        auto sixty = std::make_unique<Cdl5SixtyFrame>();
+        auto sixtyDenoised = std::make_unique<Cdl5SixtyFrame>();
         const auto floorOf = [&](const int slot) {
             std::array<double, Cdl5::Columns> floor{};
             for (qsizetype c = 0; c < Cdl5::Columns; ++c)
@@ -184,26 +164,23 @@ private:
             const double p6 = Cdl5::power(record);
             const double p15 = Cdl5::power(record + 4);
             const double p30 = Cdl5::power(record + 8);
+            const double p60 = Cdl5::power(record + 12);
             (*six)[i] = p6;
             (*sixDenoised)[i] = denoisedValue(p6, sixFloor);
             (*fifteen)[i] = p15;
             (*fifteenDenoised)[i] = denoisedValue(p15, fifteenFloor);
             (*thirty)[i] = p30;
             (*thirtyDenoised)[i] = denoisedValue(p30, thirtyFloor);
-            if (i >= Cdl5::FirstFarGate * Cdl5::Columns) {
-                const qsizetype farIndex = i + (Cdl5::Rows - Cdl5::FirstFarGate) * Cdl5::Columns;
-                const double p60 = Cdl5::power(record + 12);
-                (*fifteen)[farIndex] = p60;
-                (*fifteenDenoised)[farIndex] = p60 - sixtyFloor[column];
-            }
+            (*sixty)[i] = p60;
+            (*sixtyDenoised)[i] = denoisedValue(p60, sixtyFloor);
         }
         return {makeCdl5Channel(std::move(six), std::move(sixDenoised), "ADC0_6m"),
+                makeCdl5Channel(std::move(fifteen), std::move(fifteenDenoised), "ADC0_15m"),
                 makeCdl5Channel(std::move(thirty), std::move(thirtyDenoised), "ADC0_30m"),
-                makeCdl5Channel(std::move(fifteen), std::move(fifteenDenoised), "ADC0_15m")};
+                makeCdl5Channel(std::move(sixty), std::move(sixtyDenoised), "ADC0_60m")};
     }
 
     std::unique_ptr<char[]> raw_; // 原样帧（含帧头记录）；解析后释放
     qsizetype received_ = 0;                        // 已收字节，凑满 FrameBytes 即齐
 };
 static_assert(DAQCollectorLike<Cdl5Collector>);
-static_assert(ValueObject<Cdl5::MixedRangeTable>);

@@ -24,7 +24,7 @@ void *operator new[](std::size_t size)
 void operator delete[](void *p) noexcept { std::free(p); }
 void operator delete[](void *p, std::size_t) noexcept { std::free(p); }
 
-static constexpr const char *channelNames[] = {"ADC0_6m", "ADC0_30m", "ADC0_15m"};
+static constexpr std::array channelNames{"ADC0_6m", "ADC0_15m", "ADC0_30m", "ADC0_60m"};
 static std::span<const unsigned char> rxBytes(const QByteArray &bytes)
 {
     return {reinterpret_cast<const unsigned char *>(bytes.constData()), static_cast<std::size_t>(bytes.size())};
@@ -120,15 +120,12 @@ void verify()
     }
     check(packets == 1801, "1024-byte chunks and 32-byte tail");
     const auto decoded = view(*result);
-    for (qsizetype i = 0; i < C::Points; ++i) {
-        check(decoded[0].spectrum[i] == double(i) + 0.25 && decoded[1].spectrum[i] == double(i) + 0.75,
-              "uniform slots decoded in arrival order");
-        check(decoded[2].spectrum[i] == double(i) + 0.50, "all 240 near gates come from 15 m");
+    for (std::size_t slot = 0; slot < decoded.size(); ++slot) {
+        check(decoded[slot].spectrum.size() == C::Points, "each uniform slot retains the full spectrum");
+        for (std::size_t i = 0; i < decoded[slot].spectrum.size(); ++i)
+            check(decoded[slot].spectrum[i] == double(i) + 0.25 * double(slot + 1),
+                  "the original gates and bins are preserved in each slot");
     }
-    for (int gate = 240; gate < 420; ++gate)
-        for (int bin = 0; bin < 240; ++bin)
-            check(decoded[2].spectrum[gate * 240 + bin] == double((gate - 180) * 240 + bin) + 1,
-                  "far gates start at slot 3 gate 60");
     // 从独立重建的去本底谱出发，核对两段拟合的逐门结果与发布的谱。
     {
         auto denoisedSix = std::make_unique<Cdl5SixFrame>();
@@ -158,9 +155,9 @@ void verify()
         && Cdl5MixedFrame::rowAxis.at(240) == 3600 && Cdl5MixedFrame::rowAxis.at(241) == 3660
         && Cdl5MixedFrame::rowAxis.at(Cdl5MixedRange::count - 1) == 14340);
     check(result->frameTime() == stamp && retry->frameTime() == RxTime{}, "first packet stamp and fresh retry");
-    static_assert(std::tuple_size_v<C::Frame> == 3);
+    static_assert(std::tuple_size_v<C::Frame> == Cdl5::Channels);
     // 各路风速、CNR 和原始功率谱使用同一份静态通道规格。
-    int index = 0;
+    std::size_t index = 0;
     std::apply([&](const auto &...channel) {
         const auto verifyChannel = [&](const auto &c) {
             using SpectrumT = std::remove_cvref_t<decltype(*c.spectrum)>;
@@ -168,12 +165,13 @@ void verify()
             using CnrT = std::remove_cvref_t<decltype(*c.cnr)>;
             using RangeT = typename SpectrumT::RowAxisType;
             using FrequencyT = typename SpectrumT::ColumnAxisType;
+            static_assert(LinearMappingLike<RangeT>);
             static_assert(std::same_as<RangeT, typename WindT::AxisType>
                 && std::same_as<RangeT, typename CnrT::AxisType>);
             check(c.name == channelNames[index]
-                && RangeT::count == (index == 2 ? 420u : 240u) && FrequencyT::count == Cdl5::Columns
+                && RangeT::count == Cdl5::Rows && FrequencyT::count == Cdl5::Columns
                 && FrequencyT::start == 15 * Cdl5::BinMHz && FrequencyT::step == Cdl5::BinMHz
-                && RangeT{}.at(0) == 0 && LinearMappingLike<RangeT> == (index < 2), "static channel specification");
+                && RangeT::start == 0 && RangeT::step == Cdl5::GateSpacingM[index], "static channel specification");
             check(c.cnr->size() == c.radialWind->size()
                   && c.cnr->size() == RangeT::count,
                   "processing ran for every published gate");
@@ -270,8 +268,8 @@ int main(int argc, char **argv)
         check(std::abs(Cdl5Wind{}.interpolate(bin) - 0.775 * (frequency - 80.0)) < 1e-9,
               "frequency maps to wind with one linear Doppler conversion");
     }
-    std::cout << "PASS ADC0 6 m, 30 m and mixed 15/60 m geometry, FP32, retry, chunks and coalesced batches\n";
-    // 参数为整帧文件路径：逐个回放并检查三路 CNR。
+    std::cout << "PASS four uniform ADC0 channels, FP32, retry, chunks and coalesced batches\n";
+    // 参数为整帧文件路径。逐个回放并检查四路 CNR。
     for (int i = 1; i < argc; ++i) {
         QFile file(QString::fromLocal8Bit(argv[i]));
         check(file.open(QIODevice::ReadOnly), "open captured frame");
@@ -282,7 +280,7 @@ int main(int argc, char **argv)
         const auto replayed = view(*collector);
         for (std::size_t channel = 0; channel < replayed.size(); ++channel) {
             const auto &measured = replayed[channel];
-            check(measured.cnr.size() == (channel == 2 ? 420 : 240)
+            check(measured.cnr.size() == Cdl5::Rows
                   && std::ranges::any_of(measured.cnr, [](double v) { return std::isfinite(v); }),
                   "replayed spectrum produces CNR on completion");
             std::cout << "Replay " << channelNames[channel]
