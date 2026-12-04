@@ -18,4 +18,5 @@ inline constexpr int MaxAccumSeconds = 65535 / RateHz;
 inline constexpr std::uint32_t FrameFormat = 0x05040000u | (std::uint32_t(Lanes) << 8) | ((1u << Channels) - 1);
 // 零风速参考频率（MHz），四路共用。是否落在频带内属硬件配置，软件照常换算风速。
 inline constexpr double ZeroWindReferenceMHz = 80.0;
+inline constexpr int CoarseFitMaxIter = 5; // Hann 谱粗拟合的迭代上限。
 } // namespace Cdl5

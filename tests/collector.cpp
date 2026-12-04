@@ -1,5 +1,7 @@
 #include <Device.h>
 #include <DAQFamily/DAQFrames.h>
+#include <GaussianFit.h>
+#include <GridSmoothing.h>
 #include <QFile>
 
 #include <cmath>
@@ -127,7 +129,7 @@ void verify()
         for (int bin = 0; bin < 240; ++bin)
             check(decoded[2].spectrum[gate * 240 + bin] == double((gate - 180) * 240 + bin) + 1,
                   "far gates start at slot 3 gate 60");
-    // 去噪是必经点：风速/CNR 从扣本底后的谱拟合，原谱只用于落盘。
+    // 从独立重建的去本底谱出发，核对两段拟合的逐门结果与发布的谱。
     {
         auto denoisedSix = std::make_unique<Cdl5SixFrame>();
         for (qsizetype i = 0; i < C::Points; ++i) {
@@ -136,13 +138,21 @@ void verify()
                 : decoded[0].spectrum[i] - decoded[0].spectrum[column];
         }
         std::shared_ptr<const Cdl5SixFrame> shared = std::move(denoisedSix);
-        auto radial = RadialWindCalculation::Calc(*shared);
-        const Cdl5SixChannel expected{{"probe", shared, std::move(radial.ws), std::move(radial.cnr)}, shared};
-        bool same = true;
-        for (std::size_t k = 0; k < expected.radialWind->size(); ++k)
-            same = same && (*expected.radialWind)[k] == decoded[0].radialWind[k]
-                        && (*expected.cnr)[k] == decoded[0].cnr[k];
-        check(same, "wind and CNR fit the denoised spectrum, not the saved raw spectrum");
+        check(std::ranges::equal(*shared, *std::get<0>(result->channels()).denoised),
+              "published denoised spectrum retains the background-subtracted samples");
+        const auto averaged = smoothAverage<GridAxis::Row, 3>(shared);
+        const auto hann = smoothHann<GridAxis::Column, 7>(averaged);
+        const auto gaussian = smoothGaussian<GridAxis::Column, 3>(averaged);
+        const auto expected = RadialWindCalculation::Calc<Cdl5SixRange, Cdl5Frequency, Cdl5Wind>(
+            [&hann, &gaussian](std::size_t row) {
+                const std::span<const double, Cdl5Frequency::count> coarse{hann->row(row)};
+                const std::span<const double, Cdl5Frequency::count> fine{gaussian->row(row)};
+                const auto initial = GaussFit(coarse, Cdl5::CoarseFitMaxIter).params;
+                return GaussFit(fine, initial).params;
+            });
+        check(std::ranges::equal(*expected.ws, decoded[0].radialWind)
+              && std::ranges::equal(*expected.cnr, decoded[0].cnr),
+              "wind and CNR use the Hann fit as the initial parameters for the Gaussian spectrum");
     }
     static_assert(Cdl5MixedRange::count == 420 && Cdl5MixedFrame::rowAxis.at(239) == 3585
         && Cdl5MixedFrame::rowAxis.at(240) == 3600 && Cdl5MixedFrame::rowAxis.at(241) == 3660

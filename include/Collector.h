@@ -75,14 +75,6 @@ struct Cdl5Channel : AcqSaver::WindChannel<Range, Cdl5Frequency, Cdl5Wind>
     std::shared_ptr<const PowerSpectrum<Range, Cdl5Frequency, Cdl5Wind>> denoised;
 };
 
-template<MappingLike Range>
-[[nodiscard]] Cdl5Channel<Range> makeCdl5Channel(std::unique_ptr<PowerSpectrum<Range, Cdl5Frequency, Cdl5Wind>> values,
-    std::unique_ptr<PowerSpectrum<Range, Cdl5Frequency, Cdl5Wind>> denoisedValues, const char *name)
-{
-    auto radial = RadialWindCalculation::Calc(*denoisedValues);
-    return {{name ? name : "", std::move(values), std::move(radial.ws), std::move(radial.cnr)}, std::move(denoisedValues)};
-}
-
 using Cdl5SixChannel = Cdl5Channel<Cdl5SixRange>;
 using Cdl5ThirtyChannel = Cdl5Channel<Cdl5ThirtyRange>;
 using Cdl5MixedChannel = Cdl5Channel<Cdl5MixedRange>;
@@ -150,8 +142,19 @@ private:
         return channels;
     }
 
+    template<MappingLike Range>
+    [[nodiscard]] static Cdl5Channel<Range> makeCdl5Channel(
+        std::unique_ptr<PowerSpectrum<Range, Cdl5Frequency, Cdl5Wind>> values,
+        std::unique_ptr<PowerSpectrum<Range, Cdl5Frequency, Cdl5Wind>> denoisedValues, const char *name)
+    {
+        std::shared_ptr<const PowerSpectrum<Range, Cdl5Frequency, Cdl5Wind>> denoised{std::move(denoisedValues)};
+        auto radial = RadialWindCalculation::Calc<Range, Cdl5Frequency, Cdl5Wind>(
+            makeSmoothedRowFit(denoised, Cdl5::CoarseFitMaxIter));
+        return {{name ? name : "", std::move(values), std::move(radial.ws), std::move(radial.cnr)}, std::move(denoised)};
+    }
+
     // 从硬件帧直接填最终谱。混合谱近段取 15 m 槽，远段取 60 m 槽。
-    // 原谱进 spectrum（落盘），去噪谱进 denoised（绘图与风速/CNR 拟合）。
+    // 原谱进 spectrum（落盘），去本底谱进 denoised（绘图与两段拟合的输入）。
     // 本底 = 各槽第一个距离门（镜面之前）；混合通道远段用 60 m 槽自己的首门。
     Frame decode() const
     {
