@@ -2,6 +2,7 @@
 set -eu
 # Existing board SDK image: lidar-arm-runtime-sdk:20261030.
 # Mount this repo at /src, DmaProxy at /proxy, HandleCore at /handle,
+# and the cdl5-ctrl recipe's files directory at /ctrl.
 # the board-runtime-20261030 sysroot at /work, and a writable output at /out.
 prefix=/opt/lidar-runtime
 compile() {
@@ -12,15 +13,15 @@ compile() {
     -isystem "$prefix/include/c++/12.2.0/aarch64-linux-gnu" \
     -isystem "$prefix/include/c++/12.2.0/backward" \
     -DQT_NO_KEYWORDS -D_FILE_OFFSET_BITS=64 \
-    -I/src/include -I/proxy -I/handle/include \
+    -I/src/include -I/proxy -I/ctrl -I/handle/include \
     -isystem "$prefix/include" -isystem "$prefix/include/QtCore" \
     "$@" \
     -L"$prefix/lib" -Wl,-rpath-link,"$prefix/lib" -Wl,-rpath,"$prefix/lib" \
     -lQt6Core -pthread \
-    -Wl,--wrap=open64,--wrap=close,--wrap=ioctl,--wrap=mmap64,--wrap=munmap
+    -Wl,--wrap=open64,--wrap=close,--wrap=ioctl
 }
-compile /src/tests/dma_connection.cpp -Wl,--wrap=sysconf -o /out/cdl5_dma_connection_probe-arm64
-/work/hostqt/libexec/moc -DQT_NO_KEYWORDS -I/src/include -I/handle/include -I/proxy \
+compile /src/tests/dma_connection.cpp -o /out/cdl5_dma_connection_probe-arm64
+/work/hostqt/libexec/moc -DQT_NO_KEYWORDS -I/src/include -I/handle/include -I/proxy -I/ctrl \
     -I"$prefix/include" -I"$prefix/include/QtCore" \
     /src/include/AcquisitionHandle.h -o /out/moc_AcquisitionHandle.cpp
 /work/hostqt/libexec/moc -DQT_NO_KEYWORDS -I/handle/include \

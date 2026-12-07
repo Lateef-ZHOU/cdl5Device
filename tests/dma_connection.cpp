@@ -3,8 +3,6 @@
 #include <functional>
 #include <DmaHandle.h>
 
-#include <algorithm>
-#include <array>
 #include <atomic>
 #include <cstdarg>
 #include <cstdlib>
@@ -16,16 +14,13 @@
 #include <QSemaphore>
 
 namespace {
-enum class Failure { None, DmaOpen, Caps, Unsupported, Capacity, ZeroCapacity, MemoryOpen, Mapping };
+enum class Failure { None, DmaOpen, Caps, Unsupported, Capacity, ZeroCapacity, ControlOpen };
 Failure failure = Failure::None;
 std::vector<std::string> events;
-std::array<std::byte, 8192> memory;
 QThread *openedOn = nullptr;
 QThread *closedOn = nullptr;
 int dmaFlags = 0;
-int memoryFlags = 0;
-std::size_t mappedBytes = 0;
-off64_t mappedOffset = 0;
+int controlFlags = 0;
 std::atomic<int> checks{0};
 void check(bool value, const char *message)
 {
@@ -43,7 +38,7 @@ void reset(Failure next = Failure::None)
 }
 DmaParameters parameters()
 {
-    return {"/fake/dma", "/fake/mem", 0x80002004u, 4096};
+    return {"/fake/dma", "/fake/ctrl"};
 }
 class ProbeHandle final : public DmaHandle
 {
@@ -81,7 +76,6 @@ private:
 };
 }
 
-extern "C" long __wrap_sysconf(int) { return 4096; }
 extern "C" int __wrap_open64(const char *path, int flags, ...)
 {
     openedOn = QThread::currentThread();
@@ -91,16 +85,16 @@ extern "C" int __wrap_open64(const char *path, int flags, ...)
         if (failure == Failure::DmaOpen) { errno = EBUSY; return -1; }
         return 101;
     }
-    check(std::string_view(path) == "/fake/mem", "mapping device path");
-    events.emplace_back("open-mem");
-    memoryFlags = flags;
-    if (failure == Failure::MemoryOpen) { errno = EACCES; return -1; }
+    check(std::string_view(path) == "/fake/ctrl", "control device path");
+    events.emplace_back("open-ctrl");
+    controlFlags = flags;
+    if (failure == Failure::ControlOpen) { errno = EBUSY; return -1; }
     return 102;
 }
 extern "C" int __wrap_close(int fd)
 {
     check(fd == 101 || fd == 102, "close owned fd");
-    events.emplace_back(fd == 101 ? "close-dma" : "close-mem");
+    events.emplace_back(fd == 101 ? "close-dma" : "close-ctrl");
     closedOn = QThread::currentThread();
     // 成功的清理调用也不保证保留 errno；故意覆盖以检验原始错误已被保存。
     errno = EBADF;
@@ -125,22 +119,6 @@ extern "C" int __wrap_ioctl(int fd, unsigned long command, ...)
     }
     return 0;
 }
-extern "C" void *__wrap_mmap64(void *, size_t length, int prot, int flags, int fd, off64_t offset)
-{
-    events.emplace_back("mmap");
-    check(fd == 102 && prot == (PROT_READ | PROT_WRITE) && flags == MAP_SHARED, "mapping permissions");
-    mappedBytes = length;
-    mappedOffset = offset;
-    if (failure == Failure::Mapping) { errno = ENOMEM; return MAP_FAILED; }
-    return memory.data();
-}
-extern "C" int __wrap_munmap(void *address, size_t length)
-{
-    events.emplace_back("munmap");
-    check(address == memory.data() && length == mappedBytes, "unmap original base and full length");
-    return 0;
-}
-
 int main(int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
@@ -151,44 +129,35 @@ int main(int argc, char **argv)
     {
         auto conn = DmaConnection::open(parameters());
         check((dmaFlags & O_ACCMODE) == O_RDONLY && (dmaFlags & O_CLOEXEC), "DMA read-only and close-on-exec");
-        check((memoryFlags & O_ACCMODE) == O_RDWR && (memoryFlags & O_CLOEXEC) && (memoryFlags & O_SYNC), "register memory flags");
-        check(mappedOffset == 0x80002000 && mappedBytes == 4100, "unaligned base crossing page boundary");
-        check(conn->registers() == memory.data() + 4 && conn->registerBytes() == 4096, "exposed register subrange");
-        check(conn->capacity() == 2097152 && conn->dmaDescriptor() == 101, "queried capacity and borrowed descriptor");
-        check(events.back() == "close-mem", "memory fd closed after mapping");
+        check((controlFlags & O_ACCMODE) == O_RDWR && (controlFlags & O_CLOEXEC), "control read-write and close-on-exec");
+        check(conn->capacity() == 2097152 && conn->dmaDescriptor() == 101 && conn->controlDescriptor() == 102,
+              "queried capacity and borrowed descriptors");
+        check(events == std::vector<std::string>{"open-dma", "caps", "capacity", "open-ctrl"},
+              "resource acquisition only opens and checks DMA capabilities");
     }
-    check(events[events.size() - 2] == "munmap" && events.back() == "close-dma", "reverse resource cleanup");
+    check(events[events.size() - 2] == "close-ctrl" && events.back() == "close-dma", "reverse resource cleanup");
 
     for (const auto point : {Failure::DmaOpen, Failure::Caps, Failure::Unsupported,
-                            Failure::Capacity, Failure::ZeroCapacity, Failure::MemoryOpen, Failure::Mapping}) {
+                            Failure::Capacity, Failure::ZeroCapacity, Failure::ControlOpen}) {
         reset(point);
         bool rejected = false;
         try { (void)DmaConnection::open(parameters()); }
         catch (const std::system_error &error) {
             rejected = true;
-            if (point == Failure::DmaOpen)
-                check(error.code().value() == EBUSY, "exclusive-open error retained");
-            if (point == Failure::MemoryOpen)
-                check(error.code().value() == EACCES, "memory-open error retained across DMA cleanup");
-            if (point == Failure::Mapping)
-                check(error.code().value() == ENOMEM, "mmap errno retained across close");
+            if (point == Failure::DmaOpen || point == Failure::ControlOpen)
+                check(error.code().value() == EBUSY, "exclusive-open error retained across cleanup");
         }
         check(rejected, "failure propagated");
         check(events.back() == (point == Failure::DmaOpen ? "open-dma" : "close-dma"), "partial failure closes DMA");
-        check(std::find(events.begin(), events.end(), "munmap") == events.end(), "failed mapping never unmapped");
-        if (point == Failure::Mapping)
-            check(events[events.size() - 2] == "close-mem", "failed mmap closes memory fd");
     }
-    for (int which = 0; which != 3; ++which) {
+    for (bool emptyDma : {true, false}) {
         reset();
         auto params = parameters();
-        if (which == 0) params.registerBytes = 0;
-        if (which == 1) params.registerBase = UINT64_MAX;
-        if (which == 2) params.registerBytes = SIZE_MAX;
+        (emptyDma ? params.dmaDevice : params.controlDevice).clear();
         bool rejected = false;
         try { (void)DmaConnection::open(params); }
         catch (const std::system_error &) { rejected = true; }
-        check(rejected && events.empty(), "invalid address or size rejected before opening");
+        check(rejected && events.empty(), "empty path rejected before opening");
     }
     reset();
     {
@@ -207,7 +176,7 @@ int main(int argc, char **argv)
         check(handle.connected.tryAcquire(1, 2000), "reopened connection ready");
     }
     check(events.back() == "close-dma", "final destructor synchronously closes");
-    reset(Failure::MemoryOpen);
+    reset(Failure::ControlOpen);
     {
         ProbeHandle handle;
         check(handle.open(parameters()) && handle.wait(2000), "failed initial open exits worker");

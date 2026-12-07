@@ -13,8 +13,12 @@ if(CDL5_WITH_DMA AND NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 if(CDL5_WITH_DMA)
     set(CDL5_DMA_PROXY_SOURCE_DIR "" CACHE PATH "DmaProxy checkout containing the shared ioctl header")
+    set(CDL5_CTRL_UAPI_INCLUDE_DIR "" CACHE PATH "PetaLinux cdl5-ctrl recipe files containing cdl5-ctrl.h")
     if(NOT EXISTS "${CDL5_DMA_PROXY_SOURCE_DIR}/cdl5-dma-proxy.h")
         message(FATAL_ERROR "Set CDL5_DMA_PROXY_SOURCE_DIR to DmaProxy; do not copy its ABI header")
+    endif()
+    if(NOT EXISTS "${CDL5_CTRL_UAPI_INCLUDE_DIR}/cdl5-ctrl.h")
+        message(FATAL_ERROR "Set CDL5_CTRL_UAPI_INCLUDE_DIR to the cdl5-ctrl recipe files")
     endif()
 endif()
 
@@ -38,7 +42,8 @@ if(CDL5_WITH_DMA)
     set_target_properties(Cdl5Dma PROPERTIES AUTOMOC ON)
     add_library(Lidar::Cdl5Dma ALIAS Cdl5Dma)
     target_include_directories(Cdl5Dma PUBLIC
-        "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CDL5_DMA_PROXY_SOURCE_DIR}")
+        "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CDL5_DMA_PROXY_SOURCE_DIR}"
+        "${CDL5_CTRL_UAPI_INCLUDE_DIR}")
     target_sources(Cdl5Dma PUBLIC
         "${CMAKE_CURRENT_SOURCE_DIR}/include/DmaConnection.h"
         "${CMAKE_CURRENT_SOURCE_DIR}/include/DmaHandle.h")

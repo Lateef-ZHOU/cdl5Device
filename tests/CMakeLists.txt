@@ -24,13 +24,12 @@ if(CDL5_WITH_DMA)
     target_link_libraries(cdl5_dma_capture_probe PRIVATE Lidar::Cdl5Dma)
     target_link_options(cdl5_dma_capture_probe PRIVATE
         -Wl,--wrap=open64 -Wl,--wrap=close -Wl,--wrap=ioctl
-        -Wl,--wrap=mmap64 -Wl,--wrap=munmap -Wl,--wrap=lseek64 -Wl,--wrap=read)
+        -Wl,--wrap=lseek64 -Wl,--wrap=read)
     cdl5_probe(cdl5_dma_capture_probe)
     add_executable(cdl5_dma_connection_probe dma_connection.cpp)
     target_link_libraries(cdl5_dma_connection_probe PRIVATE Lidar::Cdl5Dma)
     target_link_options(cdl5_dma_connection_probe PRIVATE
-        -Wl,--wrap=open64 -Wl,--wrap=close -Wl,--wrap=ioctl
-        -Wl,--wrap=mmap64 -Wl,--wrap=munmap -Wl,--wrap=sysconf)
+        -Wl,--wrap=open64 -Wl,--wrap=close -Wl,--wrap=ioctl)
     cdl5_probe(cdl5_dma_connection_probe)
     foreach(header IN ITEMS DmaConnection DmaHandle)
         file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${header}_alone.cpp"

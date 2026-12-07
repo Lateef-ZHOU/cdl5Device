@@ -132,7 +132,7 @@ CDL5 采集卡官邸的桌面版本使用 UDP，Linux 板端由 DMA Handle 接�
 | CDL5_WITH_DMA | Lidar::Cdl5Dma | Linux Cdl5DmaHandle，Qt Core，无 QML |
 | CDL5_WITH_DEVICE | Lidar::Cdl5Device | UDP 官邸、四路采集和保存、三组图页，自动开启 UDP |
 
-C++20、CMake >=3.28。传输层 Qt Core >=6.8.3；桌面模块 Qt >=6.11.2、Quick/Qml/GuiPrivate/ShaderTools。UDP 需要 libpcap >=1.10.0，Windows 使用 Npcap。DMA 共享 ioctl 头通过 CDL5_DMA_PROXY_SOURCE_DIR 指向 DmaProxy，不复制或修改驱动 ABI。
+构建需要 C++20 和 CMake >=3.28。传输层需要 Qt Core >=6.8.3。桌面模块需要 Qt >=6.11.2 及 Quick/Qml/GuiPrivate/ShaderTools。UDP 需要 libpcap >=1.10.0，Windows 使用 Npcap。Linux DMA 构建从 DmaProxy 引入 DMA ioctl 头，从 PetaLinux 的 `cdl5-ctrl` 配方引入控制 ioctl 头。
 
 Windows 官邸（Qt/Npcap 路径按本机配置）：
 
@@ -148,7 +148,8 @@ Linux DMA 单独构建，不要求 QML、绘图库或串口：
 
 ```sh
 cmake -S . -B build-dma -DCDL5_WITH_DMA=ON \
-  -DCDL5_DMA_PROXY_SOURCE_DIR=/path/to/DmaProxy
+  -DCDL5_DMA_PROXY_SOURCE_DIR=/path/to/DmaProxy \
+  -DCDL5_CTRL_UAPI_INCLUDE_DIR=/path/to/petalinux/project-spec/meta-user/recipes-kernel/cdl5-ctrl/files
 cmake --build build-dma -j
 ctest --test-dir build-dma --output-on-failure
 ```
@@ -161,13 +162,14 @@ QML 导入 `Lidar.Cdl5` 并装配 `Cdl5Module`。页面独持 `Cdl5Device` 后�
 
 连接只选择本机网卡，其余型号参数在 C++：Windows 192.168.100.200:55200，板端 192.168.100.100:55200。Z 范围初始 0/0 自动全范围；按原谱显示，只有绘图器才钳制。
 
-累积时间由 `paramsFor` 校验为 1–6 s（16 位计数器 / 标称 10 kHz），越界拒绝；DMA 端另按活动周期验证实际计数，并确认配置回读相符。10 kHz 已完成一次 1 秒实采，多秒累积仍待硬件验收。
+累积时间由 `paramsFor` 校验为 1–6 s（16 位计数器 / 标称 10 kHz），越界拒绝。DMA 端按开采前查到的活动周期验证实际计数。10 kHz 已完成一次 1 秒实采，多秒累积仍待硬件验收。
 
 ## 字节协议与采集
 
 详见 [采集协议](docs/acquisition.md)。要点：
 
 - 下行统一 8 字节：小端 magic 0x354c4443，随后小端 uint32 累积秒数；传输格式接受 1..6 秒开始、0 取消；DMA 按活动周期拒绝超过 65535 次的请求。单次触发，默认 1 秒。
+- 板端打开 `/dev/cdl5_dma_proxy` 和 `/dev/cdl5_ctrl`。连接时查询一次，必要时提交 ADC AC 请求后返回。开采前查询 AC、JESD、活动频点和累积次数，硬件未就绪则直接返回。
 - DMA 读取整帧所需的传输长度来自 REG_FRAME_WORDS，累积计数由当前活动触发周期计算；不改变触发频率、光源、通道映射或距离模式。
 - 一帧一次 START，先准备 DMA 再触发 FPGA。WAIT_KEEP 短等待，完成后 rewind/read，每次交付最多 1024 字节自有 QByteArray，尾包交实际剩余字节。
 - 第一包含 32 字节整帧头；随后每条 32 字节，前三个小端 FP32 分别转成 double，无符号整数仅用来读取位型。元信息不参与重排或去重。
