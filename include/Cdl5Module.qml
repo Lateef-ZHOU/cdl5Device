@@ -15,9 +15,23 @@ ModulePage {
     property int accum: acquisitionParameters.accumDefault
     property url saveDir: acquisitionParameters.saveDirDefault
     property bool save: false
-    sections: [connectionSection, acquisitionSection].filter(item => item !== null)
+    property real mirrorDistance: adc0.spec.mirrorDistance
+    property int spectrumSource: 0
+    sections: [connectionSection, acquisitionSection, plotSection].filter(item => item !== null)
     // 界面只选择本机网卡；其他连接参数固定在型号配置中。
     property int networkInterfaceIndex: internals.connectionParameters.networkInterfaceDefault
+    function setMirrorDistance(distance) {
+        if (distance === mirrorDistance)
+            return true
+        const groups = [adc0, adc1, adc2]
+        const specifications = groups.map(group => internals.device.chartParameters(group.channel, distance))
+        if (specifications.some(spec => !spec.rows))
+            return false
+        for (let i = 0; i < groups.length; ++i)
+            groups[i].setDistanceRange(specifications[i])
+        mirrorDistance = distance
+        return true
+    }
     component ChannelPlots: QtObject {
         id: adc
         required property int channel
@@ -37,6 +51,7 @@ ModulePage {
                     id: surface
                     plot: adc.spectrumPlot
                     specification: adc.spec
+                    spectrumSource: root.spectrumSource
                 }
             },
             Page {
@@ -61,6 +76,13 @@ ModulePage {
                 contentItem: adc.profilePlot
             }
         ]
+        function setDistanceRange(specification) {
+            surface.setDistanceRange(specification)
+            windPlot.setDistanceRange(specification)
+            cnrPlot.setDistanceRange(specification)
+            heatmapPage.plot.setDistanceRange(specification)
+            profilePlot.setDistanceRange(specification)
+        }
         readonly property Connections updates: Connections {
             target: adc.backend
             function onChannelsReady(channels, begin, end) {
@@ -158,6 +180,30 @@ ModulePage {
     readonly property Section acquisitionSection: DAQControl {
         device: internals.device
         acquisition: root
+    }
+    readonly property Section plotSection: Section {
+        title: qsTr("绘图")
+        FieldRow {
+            label: qsTr("镜面斜距 (m)")
+            RealField {
+                objectName: "cdl5MirrorDistance"
+                Layout.fillWidth: true
+                minimum: 0
+                maximum: root.adc0.spec.mirrorLimit
+                value: root.mirrorDistance
+                onCommitted: distance => root.setMirrorDistance(distance)
+            }
+        }
+        FieldRow {
+            label: qsTr("功率谱显示源")
+            ChoiceField {
+                objectName: "cdl5SpectrumSource"
+                Layout.fillWidth: true
+                model: [qsTr("原始"), qsTr("均值平滑"), qsTr("均值 + Hann 平滑"), qsTr("均值 + 高斯平滑")]
+                value: root.spectrumSource
+                onCommitted: source => root.spectrumSource = source
+            }
+        }
     }
     objectName: "Cdl5Module"
     readonly property string name: String(internals.device.displayName)

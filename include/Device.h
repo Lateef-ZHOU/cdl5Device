@@ -51,10 +51,9 @@ struct MixedRangeTable final
 };
 } // namespace Cdl5
 
-// 镜面前的门由图页遮蔽。
+// 默认镜面斜距。功率谱曲面要求最短通道至少保留两个顶点行。
 inline constexpr int Cdl5MirrorM = 480;
-template<int GateWidthM>
-inline constexpr int Cdl5MirrorMask = Cdl5MirrorM / GateWidthM;
+inline constexpr double Cdl5MirrorLimitM = Cdl5::RangeStartM + (Cdl5::Rows - 2) * Cdl5::GateSpacingM[0];
 
 using Cdl5MixedRange = MonotonicTableMapping<Cdl5::MixedRangeTable>;
 using Cdl5MixedFrame = PowerSpectrum<Cdl5MixedRange, Cdl5Frequency, Cdl5Wind>;
@@ -152,24 +151,28 @@ public:
         }
         return this->parametersForModel(accumSec);
     }
-    Q_INVOKABLE QVariantMap chartParameters(int channel = 0) const
+    Q_INVOKABLE QVariantMap chartParameters(int channel = 0, double mirrorM = Cdl5MirrorM) const
     {
-        const auto specification = []<class Range, class Frequency>(QString name, int rangeMask,
-            std::optional<double> lastGateEnd = std::nullopt) {
-            auto result = DAQChartSpecification::make<Range, Frequency>(
+        if (!(mirrorM >= Cdl5::RangeStartM && mirrorM <= Cdl5MirrorLimitM)) return {};
+        const auto specification = [mirrorM]<class Range>(QString name, std::optional<double> lastGateEnd = std::nullopt) {
+            const Range axis{};
+            int rangeMask = 0;
+            while (axis.at(rangeMask) < mirrorM) ++rangeMask;
+            auto result = DAQChartSpecification::make<Range, Cdl5Frequency>(
                 -90, 90, std::numeric_limits<float>::max(), rangeMask, lastGateEnd);
             result.insert("channels", static_cast<int>(std::tuple_size_v<Cdl5DisplayFrame>));
             result.insert("channelName", name);
+            result.insert("mirrorDistance", mirrorM);
+            result.insert("mirrorLimit", Cdl5MirrorLimitM);
             result.insert("cnrMin", -50);
             result.insert("cnrMax", 50);
             return result;
         };
         switch (channel)
         {
-        case 0: return specification.template operator()<Cdl5SixRange, Cdl5Frequency>(QStringLiteral("6m"), Cdl5MirrorMask<Cdl5::GateSpacingM[0]>);
-        case 1: return specification.template operator()<Cdl5ThirtyRange, Cdl5Frequency>(QStringLiteral("30m"), Cdl5MirrorMask<Cdl5::GateSpacingM[2]>);
-        case 2: return specification.template operator()<Cdl5MixedRange, Cdl5Frequency>(
-            QStringLiteral("15m"), Cdl5MirrorMask<Cdl5::GateSpacingM[1]>,
+        case 0: return specification.template operator()<Cdl5SixRange>(QStringLiteral("6m"));
+        case 1: return specification.template operator()<Cdl5ThirtyRange>(QStringLiteral("30m"));
+        case 2: return specification.template operator()<Cdl5MixedRange>(QStringLiteral("15m"),
             Cdl5::RangeStartM + Cdl5::Rows * Cdl5::FarGateWidth);
         default: return {};
         }
@@ -221,8 +224,9 @@ private:
         Cdl5MixedChannel display{{fifteen.name,
             makeMixedDisplay<Cdl5MixedFrame>(fifteen.spectrum, sixty.spectrum),
             makeMixedDisplay<Array1D<Cdl5MixedRange>>(fifteen.radialWind, sixty.radialWind),
-            makeMixedDisplay<Array1D<Cdl5MixedRange>>(fifteen.cnr, sixty.cnr)},
-            makeMixedDisplay<Cdl5MixedFrame>(fifteen.denoised, sixty.denoised)};
+            makeMixedDisplay<Array1D<Cdl5MixedRange>>(fifteen.cnr, sixty.cnr)}, {}};
+        for (std::size_t i = 0; i < display.smoothed.size(); ++i)
+            display.smoothed[i] = makeMixedDisplay<Cdl5MixedFrame>(fifteen.smoothed[i], sixty.smoothed[i]);
         // 首个有效包的接收时刻和本次累积时长给出三路共用的估算区间。
         const auto end = frame->frameTime();
         Q_EMIT this->channelsReady(std::make_shared<const Cdl5DisplayFrame>(six, thirty, std::move(display)),
@@ -324,10 +328,10 @@ class Cdl5SixSpectrum : public SurfaceItem
     QML_ELEMENT
 public:
     explicit Cdl5SixSpectrum(QQuickItem *parent = nullptr) : SurfaceItem(parent) {}
-    Q_INVOKABLE bool setData(const Cdl5Channels &channels, double low, double high)
+    Q_INVOKABLE bool setData(const Cdl5Channels &channels, double low, double high, int source = 0)
     {
         if (!channels) return false;
-        return setSpectrum(std::get<0>(*channels).denoised, low, high);
+        return setSpectrum(std::get<0>(*channels).displaySpectrum(source), low, high);
     }
 };
 
@@ -366,10 +370,10 @@ class Cdl5ThirtySpectrum : public SurfaceItem
     QML_ELEMENT
 public:
     explicit Cdl5ThirtySpectrum(QQuickItem *parent = nullptr) : SurfaceItem(parent) {}
-    Q_INVOKABLE bool setData(const Cdl5Channels &channels, double low, double high)
+    Q_INVOKABLE bool setData(const Cdl5Channels &channels, double low, double high, int source = 0)
     {
         if (!channels) return false;
-        return setSpectrum(std::get<1>(*channels).denoised, low, high);
+        return setSpectrum(std::get<1>(*channels).displaySpectrum(source), low, high);
     }
 };
 
@@ -408,10 +412,10 @@ class Cdl5FifteenSpectrum : public SurfaceItem
     QML_ELEMENT
 public:
     explicit Cdl5FifteenSpectrum(QQuickItem *parent = nullptr) : SurfaceItem(parent) {}
-    Q_INVOKABLE bool setData(const Cdl5Channels &channels, double low, double high)
+    Q_INVOKABLE bool setData(const Cdl5Channels &channels, double low, double high, int source = 0)
     {
         if (!channels) return false;
-        return setSpectrum(std::get<2>(*channels).denoised, low, high);
+        return setSpectrum(std::get<2>(*channels).displaySpectrum(source), low, high);
     }
 };
 

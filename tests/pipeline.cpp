@@ -206,7 +206,7 @@ int main(int argc, char **argv)
 
     // 同一实采帧分别走四束。仰角错开但均值为 30°，避免同一仰角落到静风方向的不定点。
     constexpr std::array elevations{20.0, 25.0, 35.0, 40.0};
-    RxTime capturedAt;
+    std::shared_ptr<const CollectorT> completed;
     for (int beam = 0; beam < WindProfile::kBeams; ++beam) {
         const int accumSec = !replay && beam == 0 ? 2 : 1;
         const auto context = backend.paramsFor(accumSec);
@@ -215,12 +215,11 @@ int main(int argc, char **argv)
         const bool sync = beam == WindProfile::kBeams - 1;
         context->runtime = {WorldModel(beam * 90.0, elevations[beam]),
             sync ? std::optional(output.filesystemPath()) : std::nullopt, "probe", sync};
-        bool completed = false;
+        completed.reset();
         latest.reset();
         check(backend.begin(context, [&](std::shared_ptr<const DAQCollector> result) {
-            check(bool(result), "collector unexpectedly cancelled");
-            capturedAt = result->frameTime();
-            completed = true;
+            completed = std::dynamic_pointer_cast<const CollectorT>(std::move(result));
+            check(bool(completed), "CDL5 collector did not complete");
         }, {}), "begin typed collection");
         const auto sent = FakePcap::sent();
         check(sent.size() == sentBefore + 1 && PacketTest::body(sent.back().bytes) == Cdl5::command(accumSec),
@@ -229,11 +228,14 @@ int main(int argc, char **argv)
             FakePcap::inject(session, PacketTest::udp(p.hostMAC, p.deviceMAC, p.deviceIPv4, p.hostIPv4,
                                                      p.devicePort, p.hostPort, frame.mid(offset, 1024)));
         until([&] { return completed && latest; }, "collector did not complete and publish");
-        check(displayEnd == capturedAt && displayBegin == capturedAt - std::chrono::seconds(accumSec),
+        check(displayEnd == completed->frameTime() && displayBegin == displayEnd - std::chrono::seconds(accumSec),
               "all display channels share an interval estimated from their frame time and accumulation");
     }
 
     const auto &mixed = std::get<2>(*latest);
+    const auto &nativeFifteen = std::get<1>(completed->channels());
+    const auto &nativeSixty = std::get<3>(completed->channels());
+    const auto capturedAt = completed->frameTime();
     const auto &mixedProfile = std::get<2>(profiles).profile;
     check(std::get<2>(profiles).name == mixed.name, "mixed profile keeps its acquisition channel name");
     check(mixedProfile && mixedProfile->size() == Cdl5::MixedGateCount, "display has the stitched profile");
@@ -250,9 +252,13 @@ int main(int argc, char **argv)
         const int sourceGate = farSegment ? gate - Cdl5::Rows + Cdl5::FirstFarGate : gate;
         for (int bin = 0; bin < Cdl5::Columns; ++bin) {
             const double original = originalPower(frame, slot, sourceGate, bin);
-            check(mixed.spectrum->row(gate)[bin] == original
-                  && mixed.denoised->row(gate)[bin] == original - originalPower(frame, slot, 0, bin),
-                  "display spectra use the corresponding raw and background-subtracted slots");
+            check(mixed.spectrum->row(gate)[bin] == original, "mixed raw spectrum uses the corresponding slot");
+        }
+        for (std::size_t stage = 0; stage < mixed.smoothed.size(); ++stage) {
+            const auto nativeRow = farSegment ? nativeSixty.smoothed[stage]->row(sourceGate)
+                                             : nativeFifteen.smoothed[stage]->row(sourceGate);
+            check(std::ranges::equal(mixed.smoothed[stage]->row(gate), nativeRow),
+                  "each smoothed display spectrum splices the native fitting input");
         }
         const auto native = nativeChannels[slot].toObject();
         check(matchesSavedNumber((*mixed.radialWind)[gate], native.value("radialWind").toArray()[sourceGate])

@@ -136,11 +136,12 @@ void verify()
                 : decoded[0].spectrum[i] - decoded[0].spectrum[column];
         }
         std::shared_ptr<const Cdl5SixFrame> shared = std::move(denoisedSix);
-        check(std::ranges::equal(*shared, *std::get<0>(result->channels()).denoised),
-              "published denoised spectrum retains the background-subtracted samples");
         const auto averaged = smoothAverage<GridAxis::Row, 3>(shared);
         const auto hann = smoothHann<GridAxis::Column, 7>(averaged);
         const auto gaussian = smoothGaussian<GridAxis::Column, 3>(averaged);
+        const auto &smoothed = std::get<0>(result->channels()).smoothed;
+        check(std::ranges::equal(*smoothed[0], *averaged) && std::ranges::equal(*smoothed[1], *hann)
+              && std::ranges::equal(*smoothed[2], *gaussian), "published spectra match the three fitting inputs");
         const auto expected = RadialWindCalculation::Calc<Cdl5SixRange, Cdl5Frequency, Cdl5Wind>(
             [&hann, &gaussian](std::size_t row) {
                 const std::span<const double, Cdl5Frequency::count> coarse{hann->row(row)};

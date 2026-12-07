@@ -1,5 +1,6 @@
 #include <optional>
 #include <QGuiApplication>
+#include <QQuickWindow>
 #include <QQmlEngine>
 #include <QQmlComponent>
 #include <QQmlListReference>
@@ -21,16 +22,21 @@ Channels sampleChannels(std::index_sequence<I...>)
 {
     const auto channel = []<class C>() {
         using S = std::remove_const_t<typename decltype(C::spectrum)::element_type>;
-        auto spectrum = std::make_unique<S>();
-        std::fill(spectrum->begin(), spectrum->end(), 1.0);
-        std::shared_ptr<const S> shared = std::move(spectrum);
-        auto radial = RadialWindCalculation::Calc(*shared);
-        return C{{"probe", shared, std::move(radial.ws), std::move(radial.cnr)}, shared};
+        const auto filled = [](double value) -> std::shared_ptr<const S> {
+            auto spectrum = std::make_shared<S>();
+            std::fill(spectrum->begin(), spectrum->end(), value);
+            return spectrum;
+        };
+        auto wind = std::make_shared<Array1D<typename S::RowAxisType>>();
+        for (std::size_t gate = 0; gate < wind->size(); ++gate)
+            (*wind)[gate] = static_cast<double>(gate);
+        return C{{"probe", filled(1), wind, wind}, {filled(2), filled(3), filled(4)}};
     };
     return std::make_shared<typename Channels::element_type>(channel.template operator()<std::tuple_element_t<I, typename Channels::element_type>>()...);
 }
 int main(int argc, char **argv)
 {
+    QQuickWindow::setGraphicsApi(QSGRendererInterface::Null);
     QGuiApplication app(argc, argv);
     using DeviceT = Cdl5Device;
     static_assert(std::derived_from<DeviceT, DAQFamily> && !std::is_abstract_v<DeviceT>);
@@ -60,6 +66,7 @@ int main(int argc, char **argv)
         if (!card || page->property("family").value<QObject *>() != backend) return 7;
         auto *cdl5 = qobject_cast<DeviceT *>(backend);
         std::array<Cdl5RadialWindHeatmap *, 3> heatmaps{};
+        std::array<const SurfaceItem *, 3> spectra{};
         for (int channel = 0; channel < 3; ++channel) {
             {
                 constexpr std::array steps{6, 15, 30};
@@ -99,6 +106,7 @@ int main(int argc, char **argv)
                     return 13;
                 const auto *surfaceItem = qobject_cast<SurfaceItem *>(surface->property("plot").value<QObject *>());
                 if (!surfaceItem) return 14;
+                spectra[channel] = surfaceItem;
                 // 功率谱按物理斜距标注，混合网格的顶点位置按实际门间距分布。
                 const auto grid = surfaceItem->configuration();
                 const SurfaceGrid axesGrid(grid["rows"].toInt(), grid["columns"].toInt(), grid["rowStart"].toDouble(),
@@ -139,6 +147,49 @@ int main(int argc, char **argv)
             ((p.profile = std::make_shared<typename decltype(p.profile)::element_type>(end, 30.0)), ...);
         }, profiles);
         Q_EMIT cdl5->profilesReady(profiles);
+
+        // 让第一页曲面进入呈现态。两项 UI 提交都用刚才交付的同一帧。
+        QQuickWindow window;
+        window.resize(1440, 900);
+        auto *item = qobject_cast<QQuickItem *>(page.get());
+        item->setParentItem(window.contentItem());
+        item->setSize(window.size());
+        window.show();
+        QCoreApplication::processEvents();
+        auto *selector = page->findChild<QObject *>(QStringLiteral("cdl5SpectrumSource"));
+        auto *mirror = page->findChild<QObject *>(QStringLiteral("cdl5MirrorDistance"));
+        if (!selector || !mirror || spectra[0]->surface().zMax != 1.0) return 18;
+        for (int source : {1, 2, 3, 0}) {
+            const auto revision = spectra[0]->surface().revision;
+            if (!QMetaObject::invokeMethod(selector, "activated", Q_ARG(int, source))
+                || spectra[0]->surface().zMax != source + 1 || spectra[0]->surface().revision != revision + 1)
+                return 18;
+        }
+        mirror->setProperty("text", QStringLiteral("450"));
+        if (page->property("mirrorDistance").toDouble() != 480.0
+            || !QMetaObject::invokeMethod(mirror, "editingFinished")
+            || page->property("mirrorDistance").toDouble() != 450.0
+            || spectra[0]->surface().axes->rows != 165 || spectra[0]->surface().zMax != 1.0)
+            return 19;
+        constexpr std::array visibleRows{165, 390, 225};
+        constexpr std::array masks{75, 30, 15};
+        constexpr std::array gateEnds{990, 13950, 6750};
+        for (int channel = 0; channel < 3; ++channel) {
+            const auto heatmapSpec = heatmaps[channel]->configuration();
+            const auto radial = charts.at(4 * channel + 1)->property("contentItem").value<QObject *>();
+            const auto profile = charts.at(4 * channel + 3)->property("contentItem").value<QObject *>();
+            if (spectra[channel]->configuration().value("rows").toInt() != visibleRows[channel]
+                || heatmapSpec.value("rangeMask").toInt() != masks[channel]
+                || heatmapSpec.value("lastGateEnd").toInt() != gateEnds[channel]
+                || heatmaps[channel]->xAxis().lo != 120.0 || heatmaps[channel]->xAxis().hi != 122.0
+                || profile->property("configuration").toMap().value("rangeMask").toInt() != masks[channel])
+                return 19;
+            for (const auto *role : {"windPlot", "cnrPlot"}) {
+                auto *plot = qobject_cast<Wind2DItem *>(radial->property(role).value<QObject *>());
+                plot->applyHover(channel == 1 ? 0.0 : 0.5);
+                if (!plot->hover() || !plot->hover()->text.endsWith(QString::number(masks[channel], 'f', 3))) return 19;
+            }
+        }
         const auto spec = cdl5->chartParameters();
         if (spec["rows"].toInt() != Cdl5::Rows - 80 || spec["columns"].toInt() != Cdl5::Columns
             || spec["channels"].toInt() != 3 || !cdl5->chartParameters(3).isEmpty()
