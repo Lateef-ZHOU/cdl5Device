@@ -114,7 +114,8 @@ void verify()
     for (qsizetype offset = 0; offset < frame.size(); offset += 1024) {
         const auto packet = frame.mid(offset, 1024);
         const bool last = offset + packet.size() == frame.size();
-        check(result->feed(rxBytes(packet), stamp) == last, "complete only at exact full frame size");
+        const auto arrival = offset == 0 ? stamp : stamp + std::chrono::milliseconds(50);
+        check(result->feed(rxBytes(packet), arrival) == last, "complete only at exact full frame size");
         check(frameAllocations == before + 1, "first valid packet must allocate exactly one reusable frame");
         ++packets;
     }

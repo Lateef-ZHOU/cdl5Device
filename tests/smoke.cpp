@@ -44,7 +44,7 @@ int main(int argc, char **argv)
         if (!page) { qCritical() << component.errors(); return 1; }
         const QQmlListReference charts(page.get(), "mainPages");
         const QQmlListReference sections(page.get(), "sections");
-        if (charts.count() != 9 || sections.count() < 1) return 2;
+        if (charts.count() != 12 || sections.count() < 1) return 2;
         if (page->property("name").toString().isEmpty()) return 3;
         QObject *backend = nullptr;
         int backends = 0;
@@ -59,6 +59,7 @@ int main(int argc, char **argv)
         auto *card = dynamic_cast<DAQFamily *>(backend);
         if (!card || page->property("family").value<QObject *>() != backend) return 7;
         auto *cdl5 = qobject_cast<DeviceT *>(backend);
+        std::array<Cdl5RadialWindHeatmap *, 3> heatmaps{};
         for (int channel = 0; channel < 3; ++channel) {
             {
                 constexpr std::array steps{6, 15, 30};
@@ -67,30 +68,42 @@ int main(int argc, char **argv)
                 const int rows = (mixed ? 420 : 240) - masks[channel];
                 const int lastRange = mixed ? 13860 : (rows - 1) * steps[channel];
                 const auto name = QStringLiteral("%1m").arg(steps[channel]);
-                const auto surface = charts.at(channel * 3)->property("contentItem").value<QObject *>();
-                const auto radial = charts.at(channel * 3 + 1)->property("contentItem").value<QObject *>();
-                const auto barbs = charts.at(channel * 3 + 2)->property("contentItem").value<QObject *>();
-                if (!surface || !radial || !barbs) return 12;
+                const int firstPage = channel * 4;
+                const auto surface = charts.at(firstPage)->property("contentItem").value<QObject *>();
+                const auto radial = charts.at(firstPage + 1)->property("contentItem").value<QObject *>();
+                auto *heatmap = qobject_cast<Cdl5RadialWindHeatmap *>(
+                    charts.at(firstPage + 2)->property("contentItem").value<QObject *>());
+                const auto barbs = charts.at(firstPage + 3)->property("contentItem").value<QObject *>();
+                if (!surface || !radial || !heatmap || !barbs) return 12;
+                heatmap->setSize({800, 500});
+                heatmaps[channel] = heatmap;
                 const auto positions = radial->property("specification").toMap();
                 const auto heights = barbs->property("configuration").toMap();
                 if (positions["rows"].toInt() != rows || positions["rangeStop"].toInt() != lastRange
                     || !heights.contains("minHeight") || heights.value("minHeight").toDouble() != 0.0
                     || heights.value("maxHeight").toInt() != lastRange)
                     return 13;
+                constexpr std::array gateEnds{960, 13920, 6720};
+                const auto heatmapSpec = heatmap->configuration();
+                if (heatmapSpec.value("rows").toInt() != rows || heatmapSpec.value("rangeMask").toInt() != masks[channel]
+                    || !heatmapSpec.contains("rangeStart") || heatmapSpec.value("rangeStart").toDouble() != 0.0
+                    || heatmapSpec.value("lastGateEnd").toInt() != gateEnds[channel])
+                    return 16;
                 if (mixed) {
                     const auto edges = positions["rangeEdges"].value<StaticRangeEdges>().values;
                     if (edges.size() != static_cast<std::size_t>(rows) || edges.front() != 0.0 || edges.back() != lastRange)
                         return 13;
+                    if (heatmapSpec.value("rangeEdges").value<StaticRangeEdges>().values != edges)
+                        return 16;
                 } else if (positions["rangeStart"].toDouble() != 0 || positions["gateSpacing"].toDouble() != steps[channel])
                     return 13;
                 const auto *surfaceItem = qobject_cast<SurfaceItem *>(surface->property("plot").value<QObject *>());
                 if (!surfaceItem) return 14;
                 // 功率谱按物理斜距标注，混合网格的顶点位置按实际门间距分布。
                 const auto grid = surfaceItem->configuration();
-                const auto rowEdgesPayload = grid["rowEdges"].value<StaticRangeEdges>();
                 const SurfaceGrid axesGrid(grid["rows"].toInt(), grid["columns"].toInt(), grid["rowStart"].toDouble(),
                     grid["rowStep"].toDouble(), grid["columnStart"].toDouble(), grid["columnStep"].toDouble(),
-                    std::span<const double>(rowEdgesPayload.values));
+                    grid["rowEdges"].value<StaticRangeEdges>().values);
                 const SurfaceAxes::Projection projection(SurfaceCamera{}, QSizeF(800, 600));
                 const auto axes = SurfaceAxes::makeScene(projection, axesGrid, 0, 1, app.font());
                 if (axes.scales[1].title != QStringLiteral("斜距 (m)") || axes.scales[1].low != 0
@@ -104,22 +117,28 @@ int main(int argc, char **argv)
                     || std::abs((axesGrid.rowFraction(241 - shift) - axesGrid.rowFraction(240 - shift))
                               - 4 * (axesGrid.rowFraction(240 - shift) - axesGrid.rowFraction(239 - shift))) > 1e-12))
                     return 14;
-                const QStringList plotNames{QStringLiteral("功率谱"), QStringLiteral("径向风"), QStringLiteral("风廓线")};
+                const QStringList plotNames{QStringLiteral("功率谱"), QStringLiteral("径向风"),
+                    QStringLiteral("径向风热度图"), QStringLiteral("风廓线")};
                 for (int plot = 0; plot < plotNames.size(); ++plot)
-                    if (charts.at(channel * 3 + plot)->property("title").toString() != name + u'·' + plotNames[plot])
+                    if (charts.at(firstPage + plot)->property("title").toString() != name + u'·' + plotNames[plot])
                         return 15;
             }
             if (!page->findChild<QObject *>(QString("radialADC%1").arg(channel))
                 || !page->findChild<QObject *>(QString("barbsADC%1").arg(channel))) return 10;
-            // 官邸信号经页面接线交给图窗；类型不符时 QML 会报警告（warned）。
-            Q_EMIT qobject_cast<DeviceT *>(backend)->channelsReady(sampleChannels<Cdl5Channels>(std::make_index_sequence<std::tuple_size_v<typename Cdl5Channels::element_type>>{}));
-            Cdl5Profiles profiles;
-            std::apply([&](auto &...p) {
-                ((p.profile = std::make_shared<typename decltype(p.profile)::element_type>(
-                    std::chrono::system_clock::now(), 30.0)), ...);
-            }, profiles);
-            Q_EMIT cdl5->profilesReady(profiles);
         }
+        // 一次发布经真实 QML 接线更新三张热图，包括隐藏的图页。
+        const auto channels = sampleChannels<Cdl5Channels>(std::make_index_sequence<std::tuple_size_v<Cdl5DisplayFrame>>{});
+        const auto begin = RxTime{} + std::chrono::seconds(120);
+        const auto end = begin + std::chrono::seconds(2);
+        Q_EMIT cdl5->channelsReady(channels, begin, end);
+        for (const auto *heatmap : heatmaps)
+            if (heatmap->xAxis().lo != 120.0 || heatmap->xAxis().hi != 122.0)
+                return 17;
+        Cdl5Profiles profiles;
+        std::apply([&](auto &...p) {
+            ((p.profile = std::make_shared<typename decltype(p.profile)::element_type>(end, 30.0)), ...);
+        }, profiles);
+        Q_EMIT cdl5->profilesReady(profiles);
         const auto spec = cdl5->chartParameters();
         if (spec["rows"].toInt() != Cdl5::Rows - 80 || spec["columns"].toInt() != Cdl5::Columns
             || spec["channels"].toInt() != 3 || !cdl5->chartParameters(3).isEmpty()

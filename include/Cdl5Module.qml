@@ -50,16 +50,24 @@ ModulePage {
                 }
             },
             Page {
+                id: heatmapPage
+                title: qsTr("%1·径向风热度图").arg(adc.spec.channelName)
+                readonly property Cdl5RadialWindHeatmap plot: adc.backend.createRadialWindHeatmap(heatmapPage,
+                    Object.assign({}, adc.spec, { capacity: 132, intervalSeconds: 1 }))
+                contentItem: plot
+            },
+            Page {
                 title: qsTr("%1·风廓线").arg(adc.spec.channelName)
                 contentItem: adc.profilePlot
             }
         ]
         readonly property Connections updates: Connections {
             target: adc.backend
-            function onChannelsReady(channels) {
+            function onChannelsReady(channels, begin, end) {
                 surface.updateSpectrum(channels)
                 radial.updateWS(channels)
                 radial.updateCNR(channels)
+                heatmapPage.plot.appendChannels(adc.channel, channels, begin, end)
             }
 
         }

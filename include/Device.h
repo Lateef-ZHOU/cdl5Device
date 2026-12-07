@@ -10,6 +10,7 @@
 #include "WindBarbItem.h"
 #include "SurfaceItem.h"
 #include "Wind2DItem.h"
+#include "RadialWindHeatmapItem.h"
 #include <limits>
 #include <memory>
 #include <optional>
@@ -67,6 +68,33 @@ using Cdl5Profiles = std::tuple<AcqSaver::ProfileChannel<Cdl5SixRange>,
     AcqSaver::ProfileChannel<Cdl5MixedRange>>;
 using Cdl5DisplayFrame = std::tuple<Cdl5SixChannel, Cdl5ThirtyChannel, Cdl5MixedChannel>;
 using Cdl5Channels = std::shared_ptr<const Cdl5DisplayFrame>;
+
+class Cdl5RadialWindHeatmap final : public RadialWindHeatmapItem
+{
+    Q_OBJECT
+    QML_ELEMENT
+    QML_UNCREATABLE("由 CDL5 图页创建")
+public:
+    explicit Cdl5RadialWindHeatmap(const QVariantMap &configuration, QQuickItem *parent)
+        : RadialWindHeatmapItem(configuration, parent)
+    {
+        xAxis_.title = QStringLiteral("采集时间（估算）");
+    }
+
+    Q_INVOKABLE bool appendChannels(int channel, const Cdl5Channels &channels, RxTime begin, RxTime end)
+    {
+        if (!channels) return false;
+        switch (channel)
+        {
+        case 0: return appendColumn(begin, end, std::get<0>(*channels).radialWind);
+        case 1: return appendColumn(begin, end, std::get<1>(*channels).radialWind);
+        case 2: return appendColumn(begin, end, std::get<2>(*channels).radialWind);
+        default: return false;
+        }
+    }
+};
+
+static_assert(StationaryObject<Cdl5RadialWindHeatmap>);
 struct Cdl5ChannelsQml {
     Q_GADGET
     QML_FOREIGN(Cdl5Channels)
@@ -126,8 +154,10 @@ public:
     }
     Q_INVOKABLE QVariantMap chartParameters(int channel = 0) const
     {
-        const auto specification = []<class Range, class Frequency>(QString name, int rangeMask) {
-            auto result = DAQChartSpecification::make<Range, Frequency>(-90, 90, std::numeric_limits<float>::max(), rangeMask);
+        const auto specification = []<class Range, class Frequency>(QString name, int rangeMask,
+            std::optional<double> lastGateEnd = std::nullopt) {
+            auto result = DAQChartSpecification::make<Range, Frequency>(
+                -90, 90, std::numeric_limits<float>::max(), rangeMask, lastGateEnd);
             result.insert("channels", static_cast<int>(std::tuple_size_v<Cdl5DisplayFrame>));
             result.insert("channelName", name);
             result.insert("cnrMin", -50);
@@ -138,13 +168,20 @@ public:
         {
         case 0: return specification.template operator()<Cdl5SixRange, Cdl5Frequency>(QStringLiteral("6m"), Cdl5MirrorMask<Cdl5::GateSpacingM[0]>);
         case 1: return specification.template operator()<Cdl5ThirtyRange, Cdl5Frequency>(QStringLiteral("30m"), Cdl5MirrorMask<Cdl5::GateSpacingM[2]>);
-        case 2: return specification.template operator()<Cdl5MixedRange, Cdl5Frequency>(QStringLiteral("15m"), Cdl5MirrorMask<Cdl5::GateSpacingM[1]>);
+        case 2: return specification.template operator()<Cdl5MixedRange, Cdl5Frequency>(
+            QStringLiteral("15m"), Cdl5MirrorMask<Cdl5::GateSpacingM[1]>,
+            Cdl5::RangeStartM + Cdl5::Rows * Cdl5::FarGateWidth);
         default: return {};
         }
     }
+    Q_INVOKABLE static Cdl5RadialWindHeatmap *createRadialWindHeatmap(QQuickItem *parent,
+        const QVariantMap &configuration)
+    {
+        return new Cdl5RadialWindHeatmap(configuration, parent);
+    }
 Q_SIGNALS:
     void lockChanged(HandleCore::ResourcePhase phase) override;
-    void channelsReady(const Cdl5Channels &channels);
+    void channelsReady(const Cdl5Channels &channels, RxTime begin, RxTime end);
     void profilesReady(const Cdl5Profiles &profiles);
 public Q_SLOTS:
     bool open(int interfaceIndex)
@@ -186,7 +223,10 @@ private:
             makeMixedDisplay<Array1D<Cdl5MixedRange>>(fifteen.radialWind, sixty.radialWind),
             makeMixedDisplay<Array1D<Cdl5MixedRange>>(fifteen.cnr, sixty.cnr)},
             makeMixedDisplay<Cdl5MixedFrame>(fifteen.denoised, sixty.denoised)};
-        Q_EMIT this->channelsReady(std::make_shared<const Cdl5DisplayFrame>(six, thirty, std::move(display)));
+        // 首个有效包的接收时刻和本次累积时长给出三路共用的估算区间。
+        const auto end = frame->frameTime();
+        Q_EMIT this->channelsReady(std::make_shared<const Cdl5DisplayFrame>(six, thirty, std::move(display)),
+            end - std::chrono::seconds(frame->accumSec), end);
         const auto card = this->objectName().toStdString();
         std::apply([&](const auto &...ch) {
             AcqSaver::saveWind(frame->frameTime(), card, {frame->accumSec, frame->runtime}, ch...);

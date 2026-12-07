@@ -192,8 +192,11 @@ int main(int argc, char **argv)
 
     Cdl5Channels latest;
     Cdl5Profiles profiles;
-    QObject::connect(&backend, &DeviceT::channelsReady, &app, [&](const Cdl5Channels &channels) {
+    RxTime displayBegin, displayEnd;
+    QObject::connect(&backend, &DeviceT::channelsReady, &app, [&](const Cdl5Channels &channels, RxTime begin, RxTime end) {
         check(QThread::currentThread() == app.thread(), "plot data delivered to main thread");
+        displayBegin = begin;
+        displayEnd = end;
         latest = channels;
     });
     QObject::connect(&backend, &DeviceT::profilesReady, &app, [&](const Cdl5Profiles &result) {
@@ -204,9 +207,10 @@ int main(int argc, char **argv)
     // 同一实采帧分别走四束。仰角错开但均值为 30°，避免同一仰角落到静风方向的不定点。
     constexpr std::array elevations{20.0, 25.0, 35.0, 40.0};
     RxTime capturedAt;
-    const auto context = backend.paramsFor(1);
-    check(bool(context), "accumulation rejected");
     for (int beam = 0; beam < WindProfile::kBeams; ++beam) {
+        const int accumSec = !replay && beam == 0 ? 2 : 1;
+        const auto context = backend.paramsFor(accumSec);
+        check(bool(context), "accumulation rejected");
         const auto sentBefore = FakePcap::sent().size();
         const bool sync = beam == WindProfile::kBeams - 1;
         context->runtime = {WorldModel(beam * 90.0, elevations[beam]),
@@ -219,12 +223,14 @@ int main(int argc, char **argv)
             completed = true;
         }, {}), "begin typed collection");
         const auto sent = FakePcap::sent();
-        check(sent.size() == sentBefore + 1 && PacketTest::body(sent.back().bytes) == Cdl5::command(1),
+        check(sent.size() == sentBefore + 1 && PacketTest::body(sent.back().bytes) == Cdl5::command(accumSec),
               "collector command through Pcap");
         for (qsizetype offset = 0; offset < frame.size(); offset += 1024)
             FakePcap::inject(session, PacketTest::udp(p.hostMAC, p.deviceMAC, p.deviceIPv4, p.hostIPv4,
                                                      p.devicePort, p.hostPort, frame.mid(offset, 1024)));
         until([&] { return completed && latest; }, "collector did not complete and publish");
+        check(displayEnd == capturedAt && displayBegin == capturedAt - std::chrono::seconds(accumSec),
+              "all display channels share an interval estimated from their frame time and accumulation");
     }
 
     const auto &mixed = std::get<2>(*latest);
