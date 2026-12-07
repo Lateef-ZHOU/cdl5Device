@@ -22,16 +22,6 @@ static void awaitCleanup(int count, int aborts = 0)
     check(stops == count && resets == aborts, "owner submits the expected stop and cancellation commands");
 }
 
-static std::jthread releaseAfterStop()
-{
-    return std::jthread([] {
-        check(stopIssued.tryAcquire(1, 2000), "owner issues STOP during the blocked DMA call");
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        check(workerInDma && resets == 0, "graceful close preserves the worker's DMA buffer");
-        releaseDmaCall.release();
-    });
-}
-
 int main(int argc,char **argv)
 {
     QCoreApplication app(argc,argv);
@@ -87,7 +77,7 @@ int main(int argc,char **argv)
         handle.close();
         check(resets == 0, "closing while idle needs no reset");
     }
-    for (const auto call : {DmaCall::Wait, DmaCall::Read}) {
+    for (const auto call : {DmaCall::Wait, DmaCall::WaitReturn, DmaCall::Read}) {
         prepare();
         pauseAt = call;
         CallbackHandle<Cdl5DmaHandle> handle([](const QByteArray &bytes, RxTime) {
@@ -101,9 +91,14 @@ int main(int argc,char **argv)
         const auto start = sendBytes(Cdl5::command(1));
         check(handle.send(start) && dmaEntered.tryAcquire(1, 2000),
               "worker entered the selected DMA call");
+        if (call == DmaCall::Wait) {
+            fault = Fault::Stop;
+            check(!handle.send(sendBytes(Cdl5::command(0))) && armed && stops == 0 && resets == 0,
+                  "one STOP failure leaves the DMA transfer alone");
+            fault = Fault::None;
+        }
         check(handle.send(sendBytes(Cdl5::command(0))) && workerInDma && stops == 1 && resets == 0,
               "STOP returns immediately and preserves the in-progress wait or read");
-        check(!handle.send(start) && starts == 1, "START cannot replace a frame still owned by the worker");
         if (call == DmaCall::Wait) {
             check(armed, "STOP keeps DMA armed until the tail arrives");
             while (idlePolled.tryAcquire()) {}
@@ -117,15 +112,55 @@ int main(int argc,char **argv)
             check(delivered.tryAcquire(1, 4000), "restart delivers its own complete frame");
             awaitCleanup(2);
         } else {
-            check(!armed, "driver clears in_flight before read, while Handle still owns the buffer");
-            const auto release = releaseAfterStop();
-            handle.close();
-            check(delivered.tryAcquire(), "synchronous close still drains the current read");
+            check(!armed, "driver clears in_flight before read");
+            if (call == DmaCall::WaitReturn) {
+                pauseAt = DmaCall::Read;
+                QSemaphore startRequested;
+                const std::jthread returnFromWait([&] {
+                    check(startRequested.tryAcquire(1, 2000), "new START requested");
+                    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+                    check(starts == 1, "the old WAIT result is matched before START can reuse its buffer");
+                    releaseDmaCall.release();
+                });
+                startRequested.release();
+                check(handle.send(start) && starts == 2, "new START proceeds after the old WAIT returns");
+                check(dmaEntered.tryAcquire(1, 2000), "old frame read is paused before reaching the proxy");
+            } else {
+                check(handle.send(start) && starts == 2 && armed,
+                      "the proxy can accept START while the old read is still in progress");
+            }
+            releaseDmaCall.release();
+            check(delivered.tryAcquire(1, 4000), "worker resumes WAIT_KEEP and delivers the new frame");
+            awaitCleanup(2);
         }
         handle.close();
         check(!handle.isRunning() && !armed && resets == 0 && softResets == 0 &&
               chunks.size() == (call == DmaCall::Wait ? 3602u : 1801u),
-              "graceful stop and close preserve complete frames without either reset");
+              "STOP drains a frame and a superseding START can discard the old frame");
+    }
+    {
+        prepare();
+        pauseAt = DmaCall::Read;
+        CallbackHandle<Cdl5DmaHandle> handle([](const QByteArray &, RxTime) {
+            check(false, "close need not drain a blocked read");
+        });
+        QObject::connect(&handle, &Cdl5DmaHandle::connectionChanged, &handle, [](HandleCore::ResourcePhase phase) {
+            if (phase == HandleCore::ResourcePhase::Acquired) connected.release();
+        }, Qt::DirectConnection);
+        check(handle.open(params) && connected.tryAcquire(1, 2000) &&
+              handle.send(sendBytes(Cdl5::command(1))) && dmaEntered.tryAcquire(1, 2000),
+              "close probe pauses in read");
+        const std::jthread release([&] {
+            check(stopIssued.tryAcquire(1, 2000), "close submits STOP");
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+            while (!handle.isInterruptionRequested() && std::chrono::steady_clock::now() < deadline)
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            check(handle.isInterruptionRequested(), "close interrupts the worker before waiting for it");
+            releaseDmaCall.release();
+        });
+        handle.close();
+        check(!handle.isRunning() && !handle.isOpen() && dmaCloses == 1 && resets == 0 && softResets == 0,
+              "close joins the worker and releases DMA without a frame drain");
     }
     {
         prepare();
@@ -162,8 +197,15 @@ int main(int argc,char **argv)
         check(handle.send(sendBytes(Cdl5::command(1))) &&
               handle.send(sendBytes(Cdl5::command(0))) && armed && resets == 0,
               "normal STOP leaves a missing-frame DMA armed initially");
+        {
+            const std::lock_guard lock(registers);
+            boardState.flags |= CDL5_CTRL_STOPPED;
+        }
+        check(!handle.send(sendBytes(Cdl5::command(1))) && busyStarts == 1 && armed && resets == 0,
+              "proxy rejects START while DMA is armed and the old frame stays in place");
         awaitCleanup(1, 1);
-        check(!armed && softResets == 1, "deadline aborts a missing frame and recovers FPGA once");
+        check(!armed && softResets == 0 && ownerQueries == 2 && openQueries == 1 && handle.isOpen(),
+              "deadline submits one RESET without querying FPGA or reconnecting");
         handle.close();
     }
 
@@ -186,8 +228,8 @@ int main(int argc,char **argv)
               delivered.tryAcquire(1, 4000) && waitError.tryAcquire(1, 2000),
               "idle WAIT fails after delivery while the owner callback is still queued");
         awaitCleanup(1);
-        check(connected.tryAcquire(1, 3500) && !triggered && resets == 0 && softResets == 0,
-              "owner clears PL_ENABLE before reconnect, without cancelling a completed DMA");
+        check(handle.isOpen() && !triggered && resets == 0 && softResets == 0 && openQueries == 1,
+              "an idle error leaves the completed frame and the connection alone");
         handle.close();
     }
     prepare();
@@ -232,7 +274,11 @@ int main(int argc,char **argv)
     }
     for(auto fail:{Fault::SetConfig, Fault::Start, Fault::Trigger, Fault::Wait, Fault::Read, Fault::ShortTransfer}) {
         prepare();fault=fail;QSemaphore error;
-        CallbackHandle<Cdl5DmaHandle> handle([](const QByteArray &,RxTime) { check(false,"failed capture cannot upload"); });
+        CallbackHandle<Cdl5DmaHandle> handle([](const QByteArray &bytes, RxTime) {
+            check(fault == Fault::None, "failed capture cannot upload");
+            chunks.emplace_back(bytes.constData(), bytes.size());
+            if (chunks.size() == 1801) delivered.release();
+        });
         QObject::connect(&handle,&Cdl5DmaHandle::connectionChanged,&handle,[](HandleCore::ResourcePhase phase) { if(phase == HandleCore::ResourcePhase::Acquired)connected.release(); },Qt::DirectConnection);
         QObject::connect(&handle,&Cdl5DmaHandle::logMessage,&handle,[&](const std::string &utf8Message) { const QString s = QString::fromUtf8(utf8Message.data(), qsizetype(utf8Message.size()));
             if(s.startsWith("DMA")||s.startsWith("Unexpected")||s.startsWith("CDL5 control")) error.release();
@@ -242,19 +288,30 @@ int main(int argc,char **argv)
         check(started == (fail == Fault::Wait || fail == Fault::Read || fail == Fault::ShortTransfer),
               "start and configuration failures are synchronous");
         check(error.tryAcquire(1,2000),"failure diagnosed");
-        const int aborts = (fail == Fault::Start || fail == Fault::Trigger || fail == Fault::Wait) ? 1 : 0;
-        awaitCleanup(1, aborts);
-        if (fail == Fault::Wait)
-            check(connected.tryAcquire(1, 3500), "receive error reconnects after owner cleanup");
-        handle.close();
-        check(resets == aborts && !handle.isRunning() && !triggered, "failed transfer released and worker joined");
+        const int aborts = (fail == Fault::Trigger || fail == Fault::Wait) ? 1 : 0;
+        const int normalStops = (fail == Fault::Read || fail == Fault::ShortTransfer) ? 1 : 0;
+        awaitCleanup(normalStops, aborts);
+        check(handle.isOpen() && openQueries == 1 && ownerQueries == 1 &&
+              softResets == 0 && resets == aborts && reads == 0,
+              "fault has no control readback, soft reset or reconnect");
         if (fail == Fault::SetConfig) check(starts == 0, "failed SET prevents DMA START");
-        if (!started) check(reads == 0, "worker never delivers a partially started frame");
-        check(softResets==(fail==Fault::Wait ? 1 : 0),"only a stuck FPGA receives a soft reset");
+        fault = Fault::None;
+        if (fail == Fault::Wait) {
+            // Model the FPGA settling before the next request's QUERY.
+            const std::lock_guard lock(registers);
+            triggered = framePending = false;
+            boardState.flags |= CDL5_CTRL_STOPPED;
+        }
+        check(handle.send(sendBytes(Cdl5::command(1))) && delivered.tryAcquire(1, 4000),
+              "the same worker can receive the next capture after a fault");
+        awaitCleanup(normalStops + 1, aborts);
+        handle.close();
+        check(resets == aborts && !handle.isRunning() && !triggered, "worker joins without extra recovery");
     }
     {
         prepare();
         boardState.flags = CDL5_CTRL_STOPPED;
+        fault = Fault::SetAdc;
         CallbackHandle<Cdl5DmaHandle> handle([](const QByteArray &bytes, RxTime) {
             chunks.emplace_back(bytes.constData(), bytes.size());
             if (chunks.size() == 1801) delivered.release();
@@ -264,8 +321,10 @@ int main(int argc,char **argv)
                              if (phase == HandleCore::ResourcePhase::Acquired) connected.release();
                          },
                          Qt::DirectConnection);
-        check(handle.open(params) && connected.tryAcquire(1, 2000), "open publishes before AC becomes ready");
-        check(openQueries == 1 && adcCommands == 1 && captureConfigs == 0, "open submits AC once and returns");
+        check(handle.open(params) && connected.tryAcquire(1, 2000), "failed AC command still publishes the connection");
+        check(openQueries == 1 && adcCommands == 1 && captureConfigs == 0 && resets == 0 && stops == 0,
+              "open submits AC once and keeps the connection on failure");
+        fault = Fault::None;
         const auto start = sendBytes(Cdl5::command(1));
         for (const auto adcFlags : {0u, CDL5_CTRL_ADC_BUSY, CDL5_CTRL_ADC_ERROR, CDL5_CTRL_ADC_AC_READY}) {
             {
@@ -310,9 +369,13 @@ int main(int argc,char **argv)
         prepare();
         boardState.flags = 0;
         CallbackHandle<Cdl5DmaHandle> handle([](const QByteArray &, RxTime) {});
-        check(handle.open(params) && handle.wait(2000), "open finishes when AC is needed but FPGA is active");
-        check(!handle.isOpen() && openQueries == 1 && adcCommands == 0,
-              "active FPGA blocks an open that would need to change ADC coupling");
+        QObject::connect(&handle, &Cdl5DmaHandle::connectionChanged, &handle, [](HandleCore::ResourcePhase phase) {
+            if (phase == HandleCore::ResourcePhase::Acquired) connected.release();
+        }, Qt::DirectConnection);
+        check(handle.open(params) && connected.tryAcquire(1, 2000), "active FPGA still opens the connection");
+        check(handle.isOpen() && openQueries == 1 && adcCommands == 0,
+              "active FPGA defers the AC command");
+        handle.close();
     }
-    std::cout<<"PASS ADC readiness, direct trigger, frame delivery, stop, cancellation and reconnect with mocked hardware\n";
+    std::cout << "PASS AC and SET failure, DMA start, frame replacement, stop, reset and close\n";
 }

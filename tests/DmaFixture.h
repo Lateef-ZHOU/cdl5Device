@@ -27,12 +27,13 @@ std::atomic<bool> armed{false}, triggered{false}, framePending{false}, workerInD
 QByteArray source;
 qsizetype position = 0;
 std::atomic<int> starts{0}, stops{0}, resets{0}, reads{0}, waits{0}, softResets{0}, adcCommands{0};
+std::atomic<int> busyStarts{0}, dmaCloses{0};
 std::atomic<int> idleWaits{0};
 std::atomic<std::chrono::steady_clock::duration::rep> firstIdleAt{0}, secondIdleAt{0};
 std::atomic<int> openQueries{0}, ownerQueries{0}, captureConfigs{0}, startsWithPendingConfig{0};
-enum class Fault { None, DeferredConfig, NoFrame, IdleAfterFrame, SetConfig, Start, Trigger, Wait, Read, ShortTransfer };
+enum class Fault { None, DeferredConfig, NoFrame, IdleAfterFrame, SetAdc, SetConfig, Stop, Start, Trigger, Wait, Read, ShortTransfer };
 std::atomic<Fault> fault{Fault::None};
-enum class DmaCall { None, Wait, Read };
+enum class DmaCall { None, Wait, WaitReturn, Read };
 std::atomic<DmaCall> pauseAt{DmaCall::None};
 QSemaphore connected, delivered, dmaEntered, releaseDmaCall, stopIssued, idlePolled;
 std::vector<QByteArray> chunks;
@@ -81,6 +82,7 @@ void prepare()
     applying = {};
     armed = triggered = framePending = workerInDma = false;
     starts = stops = resets = reads = waits = softResets = adcCommands = logs = 0;
+    busyStarts = dmaCloses = 0;
     idleWaits = 0;
     firstIdleAt = secondIdleAt = 0;
     openQueries = ownerQueries = captureConfigs = startsWithPendingConfig = 0;
@@ -118,6 +120,7 @@ int command(const cdl5_ctrl_command &cmd)
         check(!onOwnerThread() && (boardState.flags & (CDL5_CTRL_ADC_AC_READY | CDL5_CTRL_ADC_BUSY)) == 0,
               "request AC during open while ADC is idle and AC is inactive");
         ++adcCommands;
+        if (fault == Fault::SetAdc) { errno = EIO; return -1; }
         break;
     case CDL5_CTRL_SET_CAPTURE_CONFIG: {
         const auto &config = cmd.capture;
@@ -143,6 +146,7 @@ int command(const cdl5_ctrl_command &cmd)
         break;
     case CDL5_CTRL_STOP:
         check(onOwnerThread(), "owner stops FPGA");
+        if (fault == Fault::Stop) { errno = EIO; return -1; }
         triggered = false; // STOP prevents another trigger while the current frame drains.
         if (!framePending) boardState.flags |= CDL5_CTRL_STOPPED;
         ++stops;
@@ -192,7 +196,13 @@ extern "C" int __wrap_open64(const char *path, int flags, ...)
 
 extern "C" int __wrap_close(int fd)
 {
-    return fd == DmaFd || fd == ControlFd ? 0 : __real_close(fd);
+    if (fd == DmaFd) {
+        const std::lock_guard lock(dma);
+        armed = false;
+        ++dmaCloses;
+        return 0;
+    }
+    return fd == ControlFd ? 0 : __real_close(fd);
 }
 
 extern "C" int __wrap_ioctl(int fd, unsigned long request, ...)
@@ -224,8 +234,6 @@ extern "C" int __wrap_ioctl(int fd, unsigned long request, ...)
         va_end(args);
         const std::lock_guard lock(dma);
         check(onOwnerThread(), "owner resets DMA");
-        check(!workerInDma, "worker has left the DMA syscall before RESET");
-        check(!triggered && stops > 0, "STOP precedes DMA RESET");
         armed = false;
         ++resets;
         return 0;
@@ -235,7 +243,7 @@ extern "C" int __wrap_ioctl(int fd, unsigned long request, ...)
     if (request == CDL5_DMA_START) {
         check(onOwnerThread(), "owner starts DMA");
         const std::lock_guard dmaLock(dma);
-        check(!workerInDma && !armed, "previous frame released before DMA START");
+        if (armed) { ++busyStarts; errno = EBUSY; return -1; }
         const std::lock_guard lock(registers);
         check(!triggered && (boardState.flags & CDL5_CTRL_STOPPED), "FPGA idle before DMA START");
         check(dmaRequest->length == static_cast<quint32>(source.size()), "frame length from FPGA");
@@ -251,7 +259,7 @@ extern "C" int __wrap_ioctl(int fd, unsigned long request, ...)
     check(!onOwnerThread(), "worker waits for DMA");
     check(request == CDL5_DMA_WAIT_KEEP, "worker uses WAIT_KEEP");
     check(dmaRequest->timeout_ms == 100, "bounded driver waits");
-    const std::lock_guard dmaLock(dma);
+    std::unique_lock dmaLock(dma);
     if (!armed) {
         if (fault == Fault::IdleAfterFrame && reads > 0) {
             fault = Fault::None;
@@ -282,6 +290,8 @@ extern "C" int __wrap_ioctl(int fd, unsigned long request, ...)
     }
     if (fault == Fault::ShortTransfer)
         dmaRequest->transferred -= Cdl5::RecordBytes;
+    dmaLock.unlock();
+    pauseWorker(DmaCall::WaitReturn); // The kernel released the buffer, but the ioctl has not returned.
     return 0;
 }
 
@@ -297,10 +307,12 @@ extern "C" off64_t __wrap_lseek64(int fd, off64_t offset, int whence)
 extern "C" ssize_t __wrap_read(int fd, void *data, size_t size)
 {
     if (fd != DmaFd) return __real_read(fd, data, size);
-    check(!onOwnerThread() && !armed, "worker reads after consuming DMA completion");
+    check(!onOwnerThread(), "worker reads DMA");
     check(!workerInDma.exchange(true), "one receive syscall at a time");
     const auto leave = qScopeGuard([] { workerInDma = false; });
     pauseWorker(DmaCall::Read);
+    const std::lock_guard lock(dma);
+    if (armed) { errno = EBUSY; return -1; }
     if (fault == Fault::Read) { errno = EIO; return -1; }
     if (reads.fetch_add(1) == 0) { errno = EINTR; return -1; }
     const auto n = std::min<qsizetype>({static_cast<qsizetype>(size), 137, source.size() - position});
