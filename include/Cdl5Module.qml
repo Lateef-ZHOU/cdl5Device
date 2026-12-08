@@ -17,6 +17,7 @@ ModulePage {
     property bool save: false
     property real mirrorDistance: adc0.spec.mirrorDistance
     property int spectrumSource: 0
+    readonly property int profileHistorySeconds: 24 * 60 * 60
     sections: [connectionSection, acquisitionSection, plotSection].filter(item => item !== null)
     // 界面只选择本机网卡；其他连接参数固定在型号配置中。
     property int networkInterfaceIndex: internals.connectionParameters.networkInterfaceDefault
@@ -43,6 +44,9 @@ ModulePage {
         readonly property var spectrumConfiguration: surface.plotConfiguration
         readonly property var windConfiguration: radial.windConfiguration
         readonly property var cnrConfiguration: radial.cnrConfiguration
+        readonly property var profileConfiguration: ({heightBins: 1, capacity: root.profileHistorySeconds + 1,
+            columnSeconds: 1, historySeconds: root.profileHistorySeconds,
+            minHeight: adc.spec.rangeStart, maxHeight: adc.spec.rangeStop, rangeMask: adc.spec.rangeMask})
         required property var spec
         readonly property list<Page> pages: [
             Page {
@@ -68,7 +72,7 @@ ModulePage {
                 id: heatmapPage
                 title: qsTr("%1·径向风热度图").arg(adc.spec.channelName)
                 readonly property Cdl5RadialWindHeatmap plot: adc.backend.createRadialWindHeatmap(heatmapPage,
-                    Object.assign({}, adc.spec, { capacity: 132, intervalSeconds: 1 }))
+                    Object.assign({}, adc.spec, { capacity: 300, intervalSeconds: 1 }))
                 contentItem: plot
             },
             Page {
@@ -102,9 +106,7 @@ ModulePage {
         profilePlot: Cdl5SixWindBarb {
             id: barbs0
             objectName: "barbsADC0"
-            configuration: ({heightBins: 1, capacity: 132, columnSeconds: 1,
-                minHeight: root.adc0.spec.rangeStart, maxHeight: root.adc0.spec.rangeStop,
-                rangeMask: root.adc0.spec.rangeMask})
+            configuration: root.adc0.profileConfiguration
             Connections {
                 target: internals.device
                 function onProfilesReady(profiles) { barbs0.appendProfiles(profiles) }
@@ -121,9 +123,7 @@ ModulePage {
         profilePlot: Cdl5ThirtyWindBarb {
             id: barbs2
             objectName: "barbsADC1"
-            configuration: ({heightBins: 1, capacity: 132, columnSeconds: 1,
-                minHeight: root.adc1.spec.rangeStart, maxHeight: root.adc1.spec.rangeStop,
-                rangeMask: root.adc1.spec.rangeMask})
+            configuration: root.adc1.profileConfiguration
             Connections {
                 target: internals.device
                 function onProfilesReady(profiles) { barbs2.appendProfiles(profiles) }
@@ -140,9 +140,7 @@ ModulePage {
         profilePlot: Cdl5FifteenWindBarb {
             id: barbs3
             objectName: "barbsADC2"
-            configuration: ({heightBins: 1, capacity: 132, columnSeconds: 1,
-                minHeight: root.adc2.spec.rangeStart, maxHeight: root.adc2.spec.rangeStop,
-                rangeMask: root.adc2.spec.rangeMask})
+            configuration: root.adc2.profileConfiguration
             Connections {
                 target: internals.device
                 function onProfilesReady(profiles) { barbs3.appendProfiles(profiles) }

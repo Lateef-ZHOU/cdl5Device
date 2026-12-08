@@ -88,11 +88,13 @@ int main(int argc, char **argv)
                 const auto heights = barbs->property("configuration").toMap();
                 if (positions["rows"].toInt() != rows || positions["rangeStop"].toInt() != lastRange
                     || !heights.contains("minHeight") || heights.value("minHeight").toDouble() != 0.0
-                    || heights.value("maxHeight").toInt() != lastRange)
+                    || heights.value("maxHeight").toInt() != lastRange
+                    || heights.value("historySeconds").toInt() != 24 * 60 * 60)
                     return 13;
                 constexpr std::array gateEnds{960, 13920, 6720};
                 const auto heatmapSpec = heatmap->configuration();
-                if (heatmapSpec.value("rows").toInt() != rows || heatmapSpec.value("rangeMask").toInt() != masks[channel]
+                if (heatmapSpec.value("capacity").toInt() != 300
+                    || heatmapSpec.value("rows").toInt() != rows || heatmapSpec.value("rangeMask").toInt() != masks[channel]
                     || !heatmapSpec.contains("rangeStart") || heatmapSpec.value("rangeStart").toDouble() != 0.0
                     || heatmapSpec.value("lastGateEnd").toInt() != gateEnds[channel])
                     return 16;
