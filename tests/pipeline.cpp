@@ -235,6 +235,9 @@ int main(int argc, char **argv)
     const auto &mixed = std::get<2>(*latest);
     const auto &nativeFifteen = std::get<1>(completed->channels());
     const auto &nativeSixty = std::get<3>(completed->channels());
+    check(mixed.denoisedPart(0).data() == nativeFifteen.denoisedPart(0).data()
+          && mixed.denoisedPart(1).data() == nativeSixty.denoisedPart(0).data(),
+          "mixed display shares both native background-subtracted arrays");
     const auto capturedAt = completed->frameTime();
     const auto &mixedProfile = std::get<2>(profiles).profile;
     check(std::get<2>(profiles).name == mixed.name, "mixed profile keeps its acquisition channel name");

@@ -20,7 +20,13 @@ Q_IMPORT_QML_PLUGIN(LidarCdl5Plugin)
 template<class Channels, std::size_t... I>
 Channels sampleChannels(std::index_sequence<I...>)
 {
-    const auto channel = []<class C>() {
+    const auto denoised = [](double value) -> std::shared_ptr<const double[]> {
+        auto samples = std::make_shared<double[]>(Cdl5Collector::Points);
+        std::fill_n(samples.get(), Cdl5Collector::Points, value);
+        return samples;
+    };
+    const std::array parts{denoised(2), denoised(2.5)};
+    const auto channel = [&parts]<class C>() {
         using S = std::remove_const_t<typename decltype(C::spectrum)::element_type>;
         const auto filled = [](double value) -> std::shared_ptr<const S> {
             auto spectrum = std::make_shared<S>();
@@ -30,7 +36,7 @@ Channels sampleChannels(std::index_sequence<I...>)
         auto wind = std::make_shared<Array1D<typename S::RowAxisType>>();
         for (std::size_t gate = 0; gate < wind->size(); ++gate)
             (*wind)[gate] = static_cast<double>(gate);
-        return C{{"probe", filled(1), wind, wind}, {filled(2), filled(3), filled(4)}};
+        return C{{"probe", filled(1), wind, wind}, {filled(3), filled(4), filled(5)}, parts};
     };
     return std::make_shared<typename Channels::element_type>(channel.template operator()<std::tuple_element_t<I, typename Channels::element_type>>()...);
 }
@@ -66,7 +72,7 @@ int main(int argc, char **argv)
         if (!card || page->property("family").value<QObject *>() != backend) return 7;
         auto *cdl5 = qobject_cast<DeviceT *>(backend);
         std::array<Cdl5RadialWindHeatmap *, 3> heatmaps{};
-        std::array<const SurfaceItem *, 3> spectra{};
+        std::array<SurfaceItem *, 3> spectra{};
         for (int channel = 0; channel < 3; ++channel) {
             {
                 constexpr std::array steps{6, 15, 30};
@@ -106,7 +112,7 @@ int main(int argc, char **argv)
                         return 16;
                 } else if (positions["rangeStart"].toDouble() != 0 || positions["gateSpacing"].toDouble() != steps[channel])
                     return 13;
-                const auto *surfaceItem = qobject_cast<SurfaceItem *>(surface->property("plot").value<QObject *>());
+                auto *surfaceItem = qobject_cast<SurfaceItem *>(surface->property("plot").value<QObject *>());
                 if (!surfaceItem) return 14;
                 spectra[channel] = surfaceItem;
                 // 功率谱按物理斜距标注，混合网格的顶点位置按实际门间距分布。
@@ -161,12 +167,19 @@ int main(int argc, char **argv)
         auto *selector = page->findChild<QObject *>(QStringLiteral("cdl5SpectrumSource"));
         auto *mirror = page->findChild<QObject *>(QStringLiteral("cdl5MirrorDistance"));
         if (!selector || !mirror || spectra[0]->surface().zMax != 1.0) return 18;
-        for (int source : {1, 2, 3, 0}) {
+        for (int source : {1, 2, 3, 4, 0}) {
             const auto revision = spectra[0]->surface().revision;
             if (!QMetaObject::invokeMethod(selector, "activated", Q_ARG(int, source))
                 || spectra[0]->surface().zMax != source + 1 || spectra[0]->surface().revision != revision + 1)
                 return 18;
         }
+        auto *mixedSpectrum = qobject_cast<Cdl5FifteenSpectrum *>(spectra[1]);
+        if (!mixedSpectrum || !mixedSpectrum->setData(channels, 0, 0, Cdl5::DenoisedDisplaySource)) return 20;
+        constexpr int seam = (Cdl5::Rows - Cdl5MirrorM / Cdl5::NearGateWidth) * Cdl5::Columns;
+        const auto &mixedSurface = mixedSpectrum->surface();
+        if (mixedSurface.zMin != 2.0 || mixedSurface.zMax != 2.5
+            || mixedSurface.heights.at(seam - 1) != 0.0f || mixedSurface.heights.at(seam) != 1.0f)
+            return 20;
         mirror->setProperty("text", QStringLiteral("450"));
         if (page->property("mirrorDistance").toDouble() != 480.0
             || !QMetaObject::invokeMethod(mirror, "editingFinished")

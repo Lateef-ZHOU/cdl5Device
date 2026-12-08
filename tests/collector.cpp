@@ -136,6 +136,8 @@ void verify()
                 : decoded[0].spectrum[i] - decoded[0].spectrum[column];
         }
         std::shared_ptr<const Cdl5SixFrame> shared = std::move(denoisedSix);
+        check(std::ranges::equal(*shared, std::get<0>(result->channels()).denoisedPart(0)),
+              "display source uses the background-subtracted spectrum before smoothing");
         const auto averaged = smoothAverage<GridAxis::Row, 3>(shared);
         const auto hann = smoothHann<GridAxis::Column, 7>(averaged);
         const auto gaussian = smoothGaussian<GridAxis::Column, 3>(averaged);

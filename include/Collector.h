@@ -25,6 +25,7 @@ inline constexpr double WavelengthM = 1550e-9;
 inline constexpr double WindPerMHz = WavelengthM * 1'000'000.0 / 2.0;
 // PL 0x26111901 的起始 bin：频率轴第 i 列 = (FirstBin + i)·BinMHz；帧头起始 bin 不符即拒收该帧。
 inline constexpr int FirstBin = 15;
+inline constexpr int DenoisedDisplaySource = 1;
 
 } // namespace Cdl5
 
@@ -51,11 +52,22 @@ struct Cdl5Channel : AcqSaver::WindChannel<Range, Cdl5Frequency, Cdl5Wind>
 {
     using Spectrum = PowerSpectrum<Range, Cdl5Frequency, Cdl5Wind>;
     std::array<std::shared_ptr<const Spectrum>, 3> smoothed; // 均值、均值 + Hann、均值 + 高斯
+    // 共享原有 240 × 240 的去本底谱。混合图沿近、远两段分别借读。
+    std::array<std::shared_ptr<const double[]>, 2> denoisedParts{};
+
+    [[nodiscard]] std::span<const double> denoisedPart(std::size_t index) const
+    {
+        constexpr std::size_t points = Cdl5::Rows * Cdl5::Columns;
+        const auto &part = denoisedParts[index];
+        return part ? std::span<const double>{part.get(), points} : std::span<const double>{};
+    }
 
     [[nodiscard]] const std::shared_ptr<const Spectrum> &displaySpectrum(int source) const
     {
-        if (source > 0 && static_cast<std::size_t>(source) <= smoothed.size())
-            return smoothed[static_cast<std::size_t>(source - 1)];
+        if (source > Cdl5::DenoisedDisplaySource) {
+            const auto stage = static_cast<std::size_t>(source - Cdl5::DenoisedDisplaySource - 1);
+            if (stage < smoothed.size()) return smoothed[stage];
+        }
         return this->spectrum;
     }
 };
@@ -136,11 +148,13 @@ private:
         std::shared_ptr<const PowerSpectrum<Range, Cdl5Frequency, Cdl5Wind>> denoised{std::move(denoisedValues)};
         auto fit = makeSmoothedRowFit(denoised, Cdl5::CoarseFitMaxIter);
         auto radial = RadialWindCalculation::Calc<Range, Cdl5Frequency, Cdl5Wind>(fit);
-        return {{name ? name : "", std::move(values), std::move(radial.ws), std::move(radial.cnr)}, std::move(fit.spectra)};
+        const auto *samples = std::addressof((*denoised)[0]);
+        return {{name ? name : "", std::move(values), std::move(radial.ws), std::move(radial.cnr)}, std::move(fit.spectra),
+            {std::shared_ptr<const double[]>(std::move(denoised), samples), {}}};
     }
 
     // 从硬件帧直接填四路谱。
-    // 原谱供保存和显示，去本底谱供平滑与两段拟合。
+    // 原谱供保存和显示，去本底谱供平滑拟合和未平滑源显示。
     // 本底取各槽第一个距离门（镜面之前）。
     Frame decode() const
     {

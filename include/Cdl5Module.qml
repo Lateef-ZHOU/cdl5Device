@@ -197,7 +197,8 @@ ModulePage {
             ChoiceField {
                 objectName: "cdl5SpectrumSource"
                 Layout.fillWidth: true
-                model: [qsTr("原始"), qsTr("均值平滑"), qsTr("均值 + Hann 平滑"), qsTr("均值 + 高斯平滑")]
+                model: [qsTr("原始（扣本底前）"), qsTr("去本底（未平滑）"), qsTr("均值平滑"),
+                    qsTr("均值 + Hann 平滑"), qsTr("均值 + 高斯平滑")]
                 value: root.spectrumSource
                 onCommitted: source => root.spectrumSource = source
             }

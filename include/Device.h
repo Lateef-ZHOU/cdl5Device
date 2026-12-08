@@ -224,7 +224,8 @@ private:
         Cdl5MixedChannel display{{fifteen.name,
             makeMixedDisplay<Cdl5MixedFrame>(fifteen.spectrum, sixty.spectrum),
             makeMixedDisplay<Array1D<Cdl5MixedRange>>(fifteen.radialWind, sixty.radialWind),
-            makeMixedDisplay<Array1D<Cdl5MixedRange>>(fifteen.cnr, sixty.cnr)}, {}};
+            makeMixedDisplay<Array1D<Cdl5MixedRange>>(fifteen.cnr, sixty.cnr)}, {},
+            {fifteen.denoisedParts[0], sixty.denoisedParts[0]}};
         for (std::size_t i = 0; i < display.smoothed.size(); ++i)
             display.smoothed[i] = makeMixedDisplay<Cdl5MixedFrame>(fifteen.smoothed[i], sixty.smoothed[i]);
         // 首个有效包的接收时刻和本次累积时长给出三路共用的估算区间。
@@ -331,7 +332,10 @@ public:
     Q_INVOKABLE bool setData(const Cdl5Channels &channels, double low, double high, int source = 0)
     {
         if (!channels) return false;
-        return setSpectrum(std::get<0>(*channels).displaySpectrum(source), low, high);
+        const auto &channel = std::get<0>(*channels);
+        if (source == Cdl5::DenoisedDisplaySource)
+            return setSpectrum<Cdl5SixFrame>(channel.denoisedPart(0), {}, low, high);
+        return setSpectrum(channel.displaySpectrum(source), low, high);
     }
 };
 
@@ -373,7 +377,10 @@ public:
     Q_INVOKABLE bool setData(const Cdl5Channels &channels, double low, double high, int source = 0)
     {
         if (!channels) return false;
-        return setSpectrum(std::get<1>(*channels).displaySpectrum(source), low, high);
+        const auto &channel = std::get<1>(*channels);
+        if (source == Cdl5::DenoisedDisplaySource)
+            return setSpectrum<Cdl5ThirtyFrame>(channel.denoisedPart(0), {}, low, high);
+        return setSpectrum(channel.displaySpectrum(source), low, high);
     }
 };
 
@@ -415,7 +422,13 @@ public:
     Q_INVOKABLE bool setData(const Cdl5Channels &channels, double low, double high, int source = 0)
     {
         if (!channels) return false;
-        return setSpectrum(std::get<2>(*channels).displaySpectrum(source), low, high);
+        const auto &channel = std::get<2>(*channels);
+        if (source == Cdl5::DenoisedDisplaySource) {
+            const auto farPart = channel.denoisedPart(1);
+            return !farPart.empty() && setSpectrum<Cdl5MixedFrame>(channel.denoisedPart(0),
+                farPart.subspan(Cdl5::FirstFarGate * Cdl5::Columns), low, high);
+        }
+        return setSpectrum(channel.displaySpectrum(source), low, high);
     }
 };
 
