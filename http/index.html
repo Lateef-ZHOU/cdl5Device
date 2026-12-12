@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="dark">
+    <title>国实 CDL5 · LiDAR</title>
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="/style.css">
+    <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+    <main class="device-page">
+        <section class="cdl5-plots" aria-label="CDL5 图表">
+            <nav id="plot-pages" class="plot-pages" aria-label="图页" hidden>
+                <button id="show-overview" type="button" aria-controls="overview-page" aria-pressed="true">功率谱</button>
+                <button id="show-wind" type="button" aria-controls="wind-page" aria-pressed="false">径向风热图</button>
+                <button id="show-radial" type="button" aria-controls="radial-page" aria-pressed="false">径向风与 CNR</button>
+                <button id="show-barbs" type="button" aria-controls="barb-page" aria-pressed="false">风廓线</button>
+            </nav>
+            <div class="plot-stack">
+                <section id="overview-page" class="panel" aria-labelledby="spectrum-heading">
+                    <header class="panel-header"><h2 id="spectrum-heading">3D 功率谱</h2></header>
+                    <div id="spectrum" class="plot spectrum" aria-label="功率谱三维曲面"></div>
+                </section>
+                <section id="wind-page" class="panel" aria-labelledby="wind-heading" hidden>
+                    <header class="panel-header">
+                        <h2 id="wind-heading">径向风绝对值</h2>
+                        <div class="legend" aria-label="径向风色标从 0 到 24 米每秒">
+                            <div class="colorbar"></div>
+                            <div class="legend-labels"><span>0</span><span>24 m/s</span></div>
+                        </div>
+                    </header>
+                    <div id="wind" class="plot wind">
+                        <canvas class="axes" aria-hidden="true"></canvas>
+                        <div class="viewport" aria-label="按时刻和斜距排列的径向风热图"></div>
+                    </div>
+                </section>
+                <section id="radial-page" class="panel" aria-labelledby="radial-heading" hidden>
+                    <header class="panel-header">
+                        <h2 id="radial-heading">径向风与 CNR</h2>
+                        <p class="radial-frame">等待谱流</p>
+                    </header>
+                    <div class="plot radial-plot" role="img" aria-label="径向风和 CNR 单帧剖面，共用斜距轴"></div>
+                </section>
+                <section id="barb-page" class="panel" aria-labelledby="barb-heading" hidden>
+                    <header class="panel-header">
+                        <h2 id="barb-heading">风廓线</h2>
+                        <p>半羽 2 m/s · 满羽 4 m/s</p>
+                    </header>
+                    <div id="wind-barbs" class="plot wind">
+                        <canvas class="axes" aria-hidden="true"></canvas>
+                        <div class="viewport" aria-label="按帧时刻和高度排列的风羽"></div>
+                    </div>
+                </section>
+            </div>
+        </section>
+        <aside class="device-rail" aria-label="CDL5 侧栏">
+            <details class="device-section" open>
+                <summary>设备连接</summary>
+                <div class="device-section-body">
+                    <dl class="readouts"><div><dt>设备</dt><dd>国实 CDL5</dd></div></dl>
+                    <p id="capture-summary">正在载入数据</p>
+                    <output id="capture-state" aria-live="polite" hidden>正在连接板端</output>
+                </div>
+            </details>
+            <details id="capture-controls" class="device-section" open hidden>
+                <summary>设备控制</summary>
+                <div class="device-section-body">
+                    <dl class="readouts">
+                        <div><dt>累积时间（s）</dt><dd>1</dd></div>
+                        <div><dt>保存数据</dt><dd>不落盘</dd></div>
+                    </dl>
+                    <div class="button-row">
+                        <button id="capture-start" type="button" disabled>开始采集</button>
+                        <button id="capture-stop" class="stop-button" type="button" disabled>停止采集</button>
+                    </div>
+                </div>
+            </details>
+            <details id="drawing-controls" class="device-section" open>
+                <summary>绘图</summary>
+                <div class="device-section-body">
+                    <div id="spectrum-options" class="drawing-options">
+                        <label class="setting-row" for="source">功率谱显示源
+                            <select id="source" disabled>
+                                <option value="0">原始谱</option>
+                                <option value="1">去本底谱</option>
+                            </select>
+                        </label>
+                        <form id="spectrum-range">
+                            <fieldset disabled>
+                                <legend>功率谱范围</legend>
+                                <div class="range-row">
+                                    <input name="low" type="number" step="any" value="0" placeholder="下限" required aria-label="功率量程下限">
+                                    <input name="high" type="number" step="any" value="0" placeholder="上限" required aria-label="功率量程上限">
+                                    <button type="submit">应用</button>
+                                </div>
+                            </fieldset>
+                        </form>
+                        <p>两端数值相同时使用自动量程</p>
+                    </div>
+                    <button id="reset" type="button" disabled>复位视图</button>
+                    <div id="barb-options" class="drawing-options" hidden>
+                        <p id="barb-status">等待有效四束</p>
+                        <button id="reset-barbs" type="button" disabled>复位视图</button>
+                    </div>
+                </div>
+            </details>
+            <details class="device-section" open>
+                <summary>状态</summary>
+                <div id="overview-status" class="device-section-body">
+                    <p id="playback-status">正在初始化图表</p>
+                    <p id="graphics-status"></p>
+                    <p id="notice" class="notice" role="status" hidden></p>
+                </div>
+            </details>
+        </aside>
+    </main>
+    <script type="importmap">
+        { "imports": { "three": "./vendor/three.module.js" } }
+    </script>
+    <script type="module" src="./main.js"></script>
+</body>
+</html>

@@ -1,3 +1,9 @@
+## HTTP 页面
+
+`http/` 提供 CDL5 的采集控制、CDSP 谱帧和 Worker。ChartCore 负责渲染，UICore 提供与其他设备共用的布局和控件。板端总控装配本目录，页面通过 `/control` 和 `/spectra` 使用现有采集接口。
+
+`http/wasm/` 随页面交付原板端谱流使用的 Emscripten 生成文件 `cdl5.mjs` 和 `cdl5.wasm`，二者由原 `Cdl5WasmValidation/build-viewer/` 一起迁入。WASM 的 SHA-256 为 `73aae5a4a31307cc13f68ca905694035562c052f7ff8789bf3be7e4e63a61e8e`。
+
 ## 2026-12-07 镜面和功率谱显示控制（用户定）
 
 右栏「绘图」中编辑镜面斜距，结束编辑即重绘。初始值为 480 m，可输入 0 至 1,428 m，上限为 6 m 曲面保留最后两个顶点行。6 m、15 m 混合和 30 m 各自以达到输入斜距的第一门归零。功率谱、径向风、CNR、热图及风廓线共用这次调整，热图和风廓线保留已收历史。
