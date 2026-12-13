@@ -86,18 +86,19 @@ function connectCaptureControls() {
             if (message.type !== "state") return;
             const text = message.failure ? `${labels[message.phase]} · ${message.failure}` : labels[message.phase];
             if (output.textContent !== text) output.textContent = text;
-            start.disabled = message.phase !== "idle" && message.phase !== "fault";
-            stop.disabled = message.phase !== "starting" && message.phase !== "capturing";
         });
         socket.addEventListener("close", () => {
             output.textContent = "控制连接断开，正在重连";
-            start.disabled = stop.disabled = true;
             setTimeout(connect, 1000);
         });
     }
 
     const command = (type) => {
-        if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type }));
+        if (socket?.readyState !== WebSocket.OPEN) {
+            output.textContent = "控制连接已断开，命令未发送";
+            return;
+        }
+        socket.send(JSON.stringify({ type }));
     };
     start.addEventListener("click", () => command("start"));
     stop.addEventListener("click", () => command("stop"));
