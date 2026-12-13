@@ -183,6 +183,8 @@ private:
         std::apply([&](const auto &...ch) {
             AcqSaver::saveWind(frame->frameTime(), card, {frame->accumSec, frame->runtime}, ch...);
         }, frame->channels());
+        if (!beams_.empty() && beams_.back()->runtime.sessionDir != frame->runtime.sessionDir)
+            beams_.clear();
         beams_.push_back(frame);
         if (!frame->runtime.sync || !beams_.full()) return;
         const auto invert = [&](auto index) {

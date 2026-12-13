@@ -187,6 +187,7 @@ int main(int argc, char **argv)
 
     Cdl5Channels latest;
     Cdl5Profiles profiles;
+    int profileCount = 0;
     RxTime displayBegin, displayEnd;
     QObject::connect(&backend, &DeviceT::channelsReady, &app, [&](const Cdl5Channels &channels, RxTime begin, RxTime end) {
         check(QThread::currentThread() == app.thread(), "plot data delivered to main thread");
@@ -197,19 +198,19 @@ int main(int argc, char **argv)
     QObject::connect(&backend, &DeviceT::profilesReady, &app, [&](const Cdl5Profiles &result) {
         check(QThread::currentThread() == app.thread(), "profiles delivered to main thread");
         profiles = result;
+        ++profileCount;
     });
 
     // 同一实采帧分别走四束。仰角错开但均值为 30°，避免同一仰角落到静风方向的不定点。
     constexpr std::array elevations{20.0, 25.0, 35.0, 40.0};
     std::shared_ptr<const CollectorT> completed;
-    for (int beam = 0; beam < WindProfile::kBeams; ++beam) {
+    const auto acquire = [&](int beam, const char *run, bool save) {
         const int accumSec = !replay && beam == 0 ? 2 : 1;
         const auto context = backend.paramsFor(accumSec);
         check(bool(context), "accumulation rejected");
         const auto sentBefore = FakePcap::sent().size();
-        const bool sync = beam == WindProfile::kBeams - 1;
         context->runtime = {WorldModel(beam * 90.0, elevations[beam]),
-            sync ? std::optional(output.filesystemPath()) : std::nullopt, "probe", sync};
+            save ? std::optional(output.filesystemPath()) : std::nullopt, run, true};
         completed.reset();
         latest.reset();
         check(backend.begin(context, [&](std::shared_ptr<const DAQCollector> result) {
@@ -225,6 +226,11 @@ int main(int argc, char **argv)
         until([&] { return completed && latest; }, "collector did not complete and publish");
         check(displayEnd == completed->frameTime() && displayBegin == displayEnd - std::chrono::seconds(accumSec),
               "all display channels share an interval estimated from their frame time and accumulation");
+    };
+    for (int beam = 0; beam < WindProfile::kBeams; ++beam) {
+        const bool last = beam == WindProfile::kBeams - 1;
+        acquire(beam, "probe", last);
+        check(profileCount == (last ? 1 : 0), "the initial profile requires four beams despite sync on every frame");
     }
 
     check(latest.get() == &completed->channels(), "all plots borrow the four native channel arrays");
@@ -264,6 +270,17 @@ int main(int argc, char **argv)
     [&]<std::size_t... Slots>(std::index_sequence<Slots...>) {
         (verifyDisplay.template operator()<Slots>(), ...);
     }(std::make_index_sequence<std::tuple_size_v<Cdl5Collector::Frame>>{});
+    if (!replay) {
+        acquire(0, "probe", false);
+        check(profileCount == 2 && std::get<0>(profiles).profile
+              && static_cast<const RxTime &>(*std::get<0>(profiles).profile) == displayEnd,
+              "crossing the cycle boundary must append a profile at the latest beam time");
+        for (int beam = 0; beam < WindProfile::kBeams; ++beam) {
+            acquire(beam, "restarted", false);
+            check(profileCount == (beam + 1 == WindProfile::kBeams ? 3 : 2),
+                  "a restarted task must refill its own four-beam window");
+        }
+    }
     backend.close();
     std::cout << "PASS UDP -> four native channels for display, wind profiles and saving\n";
 }
