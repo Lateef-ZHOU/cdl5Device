@@ -49,7 +49,6 @@ export function spectrumPage({ createPage, channels, receive }, send) {
                 } catch (error) {
                     client.send(JSON.stringify({ type: "storageError", message: error.message }));
                 }
-                send({ type: type === "start" ? "capture" : "stopCapture" });
             });
         },
     });
