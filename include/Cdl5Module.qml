@@ -24,7 +24,7 @@ ModulePage {
     function setMirrorDistance(distance) {
         if (distance === mirrorDistance)
             return true
-        const groups = [adc0, adc1, adc2]
+        const groups = [adc0, adc1, adc2, adc3]
         const specifications = groups.map(group => internals.device.chartParameters(group.channel, distance))
         if (specifications.some(spec => !spec.rows))
             return false
@@ -117,13 +117,30 @@ ModulePage {
     }
     readonly property ChannelPlots adc1: ChannelPlots {
         channel: 1
-        spectrumPlot: Cdl5ThirtySpectrum { configuration: root.adc1.spectrumConfiguration }
-        windPlot: Cdl5ThirtyRadialWind { configuration: root.adc1.windConfiguration }
-        cnrPlot: Cdl5ThirtyCNR { configuration: root.adc1.cnrConfiguration }
-        profilePlot: Cdl5ThirtyWindBarb {
-            id: barbs2
+        spectrumPlot: Cdl5FifteenSpectrum { configuration: root.adc1.spectrumConfiguration }
+        windPlot: Cdl5FifteenRadialWind { configuration: root.adc1.windConfiguration }
+        cnrPlot: Cdl5FifteenCNR { configuration: root.adc1.cnrConfiguration }
+        profilePlot: Cdl5FifteenWindBarb {
+            id: barbs1
             objectName: "barbsADC1"
             configuration: root.adc1.profileConfiguration
+            Connections {
+                target: internals.device
+                function onProfilesReady(profiles) { barbs1.appendProfiles(profiles) }
+            }
+        }
+        backend: internals.device
+        spec: backend.chartParameters(channel)
+    }
+    readonly property ChannelPlots adc2: ChannelPlots {
+        channel: 2
+        spectrumPlot: Cdl5ThirtySpectrum { configuration: root.adc2.spectrumConfiguration }
+        windPlot: Cdl5ThirtyRadialWind { configuration: root.adc2.windConfiguration }
+        cnrPlot: Cdl5ThirtyCNR { configuration: root.adc2.cnrConfiguration }
+        profilePlot: Cdl5ThirtyWindBarb {
+            id: barbs2
+            objectName: "barbsADC2"
+            configuration: root.adc2.profileConfiguration
             Connections {
                 target: internals.device
                 function onProfilesReady(profiles) { barbs2.appendProfiles(profiles) }
@@ -132,15 +149,15 @@ ModulePage {
         backend: internals.device
         spec: backend.chartParameters(channel)
     }
-    readonly property ChannelPlots adc2: ChannelPlots {
-        channel: 2
-        spectrumPlot: Cdl5FifteenSpectrum { configuration: root.adc2.spectrumConfiguration }
-        windPlot: Cdl5FifteenRadialWind { configuration: root.adc2.windConfiguration }
-        cnrPlot: Cdl5FifteenCNR { configuration: root.adc2.cnrConfiguration }
-        profilePlot: Cdl5FifteenWindBarb {
+    readonly property ChannelPlots adc3: ChannelPlots {
+        channel: 3
+        spectrumPlot: Cdl5SixtySpectrum { configuration: root.adc3.spectrumConfiguration }
+        windPlot: Cdl5SixtyRadialWind { configuration: root.adc3.windConfiguration }
+        cnrPlot: Cdl5SixtyCNR { configuration: root.adc3.cnrConfiguration }
+        profilePlot: Cdl5SixtyWindBarb {
             id: barbs3
-            objectName: "barbsADC2"
-            configuration: root.adc2.profileConfiguration
+            objectName: "barbsADC3"
+            configuration: root.adc3.profileConfiguration
             Connections {
                 target: internals.device
                 function onProfilesReady(profiles) { barbs3.appendProfiles(profiles) }
@@ -149,7 +166,7 @@ ModulePage {
         backend: internals.device
         spec: backend.chartParameters(channel)
     }
-    mainPages: [...adc0.pages, ...adc2.pages, ...adc1.pages]
+    mainPages: [...adc0.pages, ...adc1.pages, ...adc2.pages, ...adc3.pages]
     readonly property Section connectionSection: ConnectionSection {
         title: qsTr("设备连接")
 

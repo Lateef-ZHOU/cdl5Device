@@ -17,6 +17,9 @@
                 <button id="show-wind" type="button" aria-controls="wind-page" aria-pressed="false">径向风热图</button>
                 <button id="show-radial" type="button" aria-controls="radial-page" aria-pressed="false">径向风与 CNR</button>
                 <button id="show-barbs" type="button" aria-controls="barb-page" aria-pressed="false">风廓线</button>
+                <label class="gate-width" for="gate-width">距离门宽
+                    <select id="gate-width"></select>
+                </label>
             </nav>
             <div class="plot-stack">
                 <section id="overview-page" class="panel" aria-labelledby="spectrum-heading">
@@ -39,9 +42,11 @@
                 <section id="radial-page" class="panel" aria-labelledby="radial-heading" hidden>
                     <header class="panel-header">
                         <h2 id="radial-heading">径向风与 CNR</h2>
-                        <p class="radial-frame">等待谱流</p>
                     </header>
-                    <div class="plot radial-plot" role="img" aria-label="径向风和 CNR 单帧剖面，共用斜距轴"></div>
+                    <div id="radial" class="radial-channel">
+                        <p class="radial-frame">等待谱流</p>
+                        <div class="plot radial-plot" role="img" aria-label="径向风和 CNR 单帧剖面，共用斜距轴"></div>
+                    </div>
                 </section>
                 <section id="barb-page" class="panel" aria-labelledby="barb-heading" hidden>
                     <header class="panel-header">
@@ -101,8 +106,10 @@
                     </div>
                     <button id="reset" type="button" disabled>复位视图</button>
                     <div id="barb-options" class="drawing-options" hidden>
-                        <p id="barb-status">等待有效四束</p>
-                        <button id="reset-barbs" type="button" disabled>复位视图</button>
+                        <div id="barb-slot" class="drawing-options">
+                            <p id="barb-status">等待有效四束</p>
+                            <button id="reset-barbs" type="button" disabled>复位视图</button>
+                        </div>
                     </div>
                 </div>
             </details>

@@ -136,7 +136,7 @@ void verify()
                 : decoded[0].spectrum[i] - decoded[0].spectrum[column];
         }
         std::shared_ptr<const Cdl5SixFrame> shared = std::move(denoisedSix);
-        check(std::ranges::equal(*shared, std::get<0>(result->channels()).denoisedPart(0)),
+        check(std::ranges::equal(*shared, *std::get<0>(result->channels()).denoised),
               "display source uses the background-subtracted spectrum before smoothing");
         const auto averaged = smoothAverage<GridAxis::Row, 3>(shared);
         const auto hann = smoothHann<GridAxis::Column, 7>(averaged);
@@ -155,9 +155,9 @@ void verify()
               && std::ranges::equal(*expected.cnr, decoded[0].cnr),
               "wind and CNR use the Hann fit as the initial parameters for the Gaussian spectrum");
     }
-    static_assert(Cdl5MixedRange::count == 420 && Cdl5MixedFrame::rowAxis.at(239) == 3585
-        && Cdl5MixedFrame::rowAxis.at(240) == 3600 && Cdl5MixedFrame::rowAxis.at(241) == 3660
-        && Cdl5MixedFrame::rowAxis.at(Cdl5MixedRange::count - 1) == 14340);
+    static_assert(Cdl5FifteenRange::count == 240 && Cdl5FifteenRange{}.at(239) == 3585);
+    static_assert(Cdl5SixtyRange::count == 240 && Cdl5SixtyRange{}.at(0) == 0
+        && Cdl5SixtyRange{}.at(239) == 14340);
     check(result->frameTime() == stamp && retry->frameTime() == RxTime{}, "first packet stamp and fresh retry");
     static_assert(std::tuple_size_v<C::Frame> == Cdl5::Channels);
     // 各路风速、CNR 和原始功率谱使用同一份静态通道规格。
@@ -243,17 +243,18 @@ int main(int argc, char **argv)
                   "every slant range is projected to height and inverted");
     };
     verifyProfile.operator()<Cdl5SixRange>();
+    verifyProfile.operator()<Cdl5FifteenRange>();
     verifyProfile.operator()<Cdl5ThirtyRange>();
-    verifyProfile.operator()<Cdl5MixedRange>();
-    WindProfileFrame<Cdl5MixedRange> profile({}, 0.5);
-    profile[239] = LinAlg::ColumnVector<3>{2, 0, 0};
-    profile[240] = LinAlg::ColumnVector<3>{4, 0, 0};
-    const auto seam = sampleProfile(profile, (profile.position(239) + profile.position(240)) / 2.0);
-    const auto exact = sampleProfile(profile, profile.position(240));
-    check(seam && std::abs(seam->operator()(0, 0) - 3.0) < 1e-9
+    verifyProfile.operator()<Cdl5SixtyRange>();
+    WindProfileFrame<Cdl5SixtyRange> profile({}, 0.5);
+    profile[60] = LinAlg::ColumnVector<3>{2, 0, 0};
+    profile[61] = LinAlg::ColumnVector<3>{4, 0, 0};
+    const auto interpolated = sampleProfile(profile, (profile.position(60) + profile.position(61)) / 2.0);
+    const auto exact = sampleProfile(profile, profile.position(61));
+    check(interpolated && std::abs(interpolated->operator()(0, 0) - 3.0) < 1e-9
             && exact && exact->operator()(0, 0) == 4.0
-            && !sampleProfile(profile, (profile.position(240) + profile.position(241)) / 2.0),
-          "interpolation uses the two seam coordinates and preserves missing neighbors");
+            && !sampleProfile(profile, (profile.position(61) + profile.position(62)) / 2.0),
+          "the 60 m profile interpolates neighboring gates and preserves missing neighbors");
     const auto peak = []<double Zero>() {
         auto values = std::make_unique<PeakSpectrum<Zero>>();
         for (int i = 0; i < 128; ++i) (*values)[i] = 2 + 30 * std::exp(-0.5 * std::pow((i - 68) / 3.0, 2));

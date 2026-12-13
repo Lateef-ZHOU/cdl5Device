@@ -1,6 +1,5 @@
 #pragma once
 #include "ObjectPolicy.h"
-#include <algorithm>
 #include <cstddef>
 #include <filesystem>
 #include <vector>
@@ -15,6 +14,7 @@
 #include <memory>
 #include <optional>
 #include <array>
+#include <type_traits>
 #include <tuple>
 #include <utility>
 #include <boost/circular_buffer.hpp>
@@ -28,45 +28,14 @@
 #include <PcapForm.h>
 #include "Collector.h"
 
-namespace Cdl5 {
-// 显示近段取 15 m 槽，远段从 60 m 槽的 3600 m 门开始。
-inline constexpr int NearGateWidth = GateSpacingM[1];
-inline constexpr int FarGateWidth = GateSpacingM[3];
-static_assert((Rows * NearGateWidth) % FarGateWidth == 0);
-inline constexpr int FirstFarGate = Rows * NearGateWidth / FarGateWidth;
-inline constexpr int MixedGateCount = Rows + (Rows - FirstFarGate);
-
-struct MixedRangeTable final
-{
-    static constexpr std::size_t size = MixedGateCount;
-    [[nodiscard]] static consteval std::array<double, size> makeCoordinates() noexcept
-    {
-        std::array<double, size> coordinates{};
-        for (int i = 0; i < Rows; ++i)
-            coordinates[i] = RangeStartM + i * NearGateWidth;
-        for (int i = FirstFarGate; i < Rows; ++i)
-            coordinates[Rows + i - FirstFarGate] = RangeStartM + i * FarGateWidth;
-        return coordinates;
-    }
-};
-} // namespace Cdl5
-
 // 默认镜面斜距。功率谱曲面要求最短通道至少保留两个顶点行。
 inline constexpr int Cdl5MirrorM = 480;
 inline constexpr double Cdl5MirrorLimitM = Cdl5::RangeStartM + (Cdl5::Rows - 2) * Cdl5::GateSpacingM[0];
 
-using Cdl5MixedRange = MonotonicTableMapping<Cdl5::MixedRangeTable>;
-using Cdl5MixedFrame = PowerSpectrum<Cdl5MixedRange, Cdl5Frequency, Cdl5Wind>;
-using Cdl5MixedChannel = Cdl5Channel<Cdl5MixedRange>;
-static_assert(Cdl5MixedRange::count == Cdl5::MixedGateCount);
-static_assert(ValueObject<Cdl5::MixedRangeTable>);
-
-// Qt 图页接收 6 m、30 m 和 15/60 m 拼接视图。
 using Cdl5Profiles = std::tuple<AcqSaver::ProfileChannel<Cdl5SixRange>,
-    AcqSaver::ProfileChannel<Cdl5ThirtyRange>,
-    AcqSaver::ProfileChannel<Cdl5MixedRange>>;
-using Cdl5DisplayFrame = std::tuple<Cdl5SixChannel, Cdl5ThirtyChannel, Cdl5MixedChannel>;
-using Cdl5Channels = std::shared_ptr<const Cdl5DisplayFrame>;
+    AcqSaver::ProfileChannel<Cdl5FifteenRange>, AcqSaver::ProfileChannel<Cdl5ThirtyRange>,
+    AcqSaver::ProfileChannel<Cdl5SixtyRange>>;
+using Cdl5Channels = std::shared_ptr<const Cdl5Collector::Frame>;
 
 class Cdl5RadialWindHeatmap final : public RadialWindHeatmapItem
 {
@@ -88,6 +57,7 @@ public:
         case 0: return appendColumn(begin, end, std::get<0>(*channels).radialWind);
         case 1: return appendColumn(begin, end, std::get<1>(*channels).radialWind);
         case 2: return appendColumn(begin, end, std::get<2>(*channels).radialWind);
+        case 3: return appendColumn(begin, end, std::get<3>(*channels).radialWind);
         default: return false;
         }
     }
@@ -154,13 +124,13 @@ public:
     Q_INVOKABLE QVariantMap chartParameters(int channel = 0, double mirrorM = Cdl5MirrorM) const
     {
         if (!(mirrorM >= Cdl5::RangeStartM && mirrorM <= Cdl5MirrorLimitM)) return {};
-        const auto specification = [mirrorM]<class Range>(QString name, std::optional<double> lastGateEnd = std::nullopt) {
+        const auto specification = [mirrorM]<class Range>(QString name) {
             const Range axis{};
             int rangeMask = 0;
             while (axis.at(rangeMask) < mirrorM) ++rangeMask;
             auto result = DAQChartSpecification::make<Range, Cdl5Frequency>(
-                -90, 90, std::numeric_limits<float>::max(), rangeMask, lastGateEnd);
-            result.insert("channels", static_cast<int>(std::tuple_size_v<Cdl5DisplayFrame>));
+                -90, 90, std::numeric_limits<float>::max(), rangeMask);
+            result.insert("channels", static_cast<int>(std::tuple_size_v<Cdl5Collector::Frame>));
             result.insert("channelName", name);
             result.insert("mirrorDistance", mirrorM);
             result.insert("mirrorLimit", Cdl5MirrorLimitM);
@@ -171,9 +141,9 @@ public:
         switch (channel)
         {
         case 0: return specification.template operator()<Cdl5SixRange>(QStringLiteral("6m"));
-        case 1: return specification.template operator()<Cdl5ThirtyRange>(QStringLiteral("30m"));
-        case 2: return specification.template operator()<Cdl5MixedRange>(QStringLiteral("15m"),
-            Cdl5::RangeStartM + Cdl5::Rows * Cdl5::FarGateWidth);
+        case 1: return specification.template operator()<Cdl5FifteenRange>(QStringLiteral("15m"));
+        case 2: return specification.template operator()<Cdl5ThirtyRange>(QStringLiteral("30m"));
+        case 3: return specification.template operator()<Cdl5SixtyRange>(QStringLiteral("60m"));
         default: return {};
         }
     }
@@ -203,34 +173,11 @@ public Q_SLOTS:
     }
     void cancelTest() noexcept { Base::cancelTest(); }
 private:
-    template<class Mixed, class Near, class Far, class... Args>
-    [[nodiscard]] static std::shared_ptr<Mixed> makeMixedDisplay(const std::shared_ptr<const Near> &nearSegment,
-        const std::shared_ptr<const Far> &farSegment, Args &&...args)
-    {
-        if (!nearSegment && !farSegment) return {};
-        auto result = std::make_shared<Mixed>(std::forward<Args>(args)...);
-        const auto width = static_cast<std::ptrdiff_t>(result->size() / Cdl5::MixedGateCount);
-        if (nearSegment)
-            std::copy(nearSegment->begin(), nearSegment->end(), result->begin());
-        if (farSegment)
-            std::copy(farSegment->begin() + Cdl5::FirstFarGate * width, farSegment->end(),
-                      result->begin() + Cdl5::Rows * width);
-        return result;
-    }
-
     void onConsume(const std::shared_ptr<const Cdl5Collector> &frame) override
     {
-        const auto &[six, fifteen, thirty, sixty] = frame->channels();
-        Cdl5MixedChannel display{{fifteen.name,
-            makeMixedDisplay<Cdl5MixedFrame>(fifteen.spectrum, sixty.spectrum),
-            makeMixedDisplay<Array1D<Cdl5MixedRange>>(fifteen.radialWind, sixty.radialWind),
-            makeMixedDisplay<Array1D<Cdl5MixedRange>>(fifteen.cnr, sixty.cnr)}, {},
-            {fifteen.denoisedParts[0], sixty.denoisedParts[0]}};
-        for (std::size_t i = 0; i < display.smoothed.size(); ++i)
-            display.smoothed[i] = makeMixedDisplay<Cdl5MixedFrame>(fifteen.smoothed[i], sixty.smoothed[i]);
-        // 首个有效包的接收时刻和本次累积时长给出三路共用的估算区间。
+        // 四路图窗直接借用 Collector 的原通道，采集时间区间由本帧时刻和累积时长给出。
         const auto end = frame->frameTime();
-        Q_EMIT this->channelsReady(std::make_shared<const Cdl5DisplayFrame>(six, thirty, std::move(display)),
+        Q_EMIT this->channelsReady(Cdl5Channels{frame, &frame->channels()},
             end - std::chrono::seconds(frame->accumSec), end);
         const auto card = this->objectName().toStdString();
         std::apply([&](const auto &...ch) {
@@ -248,17 +195,11 @@ private:
             return AcqSaver::ProfileChannel<Range>{std::get<decltype(index)::value>(frame->channels()).name,
                 WindProfile::Calc<Range>(inputs, frame->frameTime())};
         };
-        const auto profiles = std::tuple{invert(std::integral_constant<std::size_t, 0>{}),
-                                         invert(std::integral_constant<std::size_t, 1>{}),
-                                         invert(std::integral_constant<std::size_t, 2>{}),
-                                         invert(std::integral_constant<std::size_t, 3>{})};
-        const auto &nearProfile = std::get<1>(profiles).profile;
-        const auto &farProfile = std::get<3>(profiles).profile;
-        const double scale = nearProfile ? nearProfile->scale : (farProfile ? farProfile->scale : 0.0);
-        const Cdl5Profiles displayProfiles{std::get<0>(profiles), std::get<2>(profiles),
-            AcqSaver::ProfileChannel<Cdl5MixedRange>{fifteen.name,
-                makeMixedDisplay<WindProfileFrame<Cdl5MixedRange>>(nearProfile, farProfile, frame->frameTime(), scale)}};
-        Q_EMIT this->profilesReady(displayProfiles);
+        const Cdl5Profiles profiles{invert(std::integral_constant<std::size_t, 0>{}),
+                                    invert(std::integral_constant<std::size_t, 1>{}),
+                                    invert(std::integral_constant<std::size_t, 2>{}),
+                                    invert(std::integral_constant<std::size_t, 3>{})};
+        Q_EMIT this->profilesReady(profiles);
         std::apply([&](const auto &...ch) {
             AcqSaver::saveProfile(frame->frameTime(), card, {frame->accumSec, frame->runtime}, ch...);
         }, profiles);
@@ -274,7 +215,7 @@ private:
     }
 };
 
-// 末端仅提供 Qt 入口；历史和绘制由 ChartCore 的模板实现。
+// 末端仅提供 Qt 入口；各图窗直接接收对应通道的只读数据。
 class Cdl5SixWindBarb
 #ifdef Q_MOC_RUN
     : public WindBarbChart
@@ -290,7 +231,93 @@ public:
     { appendColumn(std::get<0>(profiles).profile); }
 };
 
-// 末端仅提供 Qt 入口；历史和绘制由 ChartCore 的模板实现。
+class Cdl5SixSpectrum : public SurfaceItem
+{
+    Q_OBJECT
+    QML_ELEMENT
+public:
+    explicit Cdl5SixSpectrum(QQuickItem *parent = nullptr) : SurfaceItem(parent) {}
+    Q_INVOKABLE bool setData(const Cdl5Channels &channels, double low, double high, int source = 0)
+    {
+        return channels && setSpectrum(std::get<0>(*channels).displaySpectrum(source), low, high);
+    }
+};
+
+class Cdl5SixRadialWind : public Wind2DItem
+{
+    Q_OBJECT
+    QML_ELEMENT
+public:
+    explicit Cdl5SixRadialWind(QQuickItem *parent = nullptr) : Wind2DItem(parent) {}
+    Q_INVOKABLE void setData(const Cdl5Channels &channels)
+    {
+        if (channels) setRadialWind(std::get<0>(*channels).radialWind);
+    }
+};
+
+class Cdl5SixCNR : public Wind2DItem
+{
+    Q_OBJECT
+    QML_ELEMENT
+public:
+    explicit Cdl5SixCNR(QQuickItem *parent = nullptr) : Wind2DItem(parent) {}
+    Q_INVOKABLE void setData(const Cdl5Channels &channels)
+    {
+        if (channels) setCNR(std::get<0>(*channels).cnr);
+    }
+};
+
+class Cdl5FifteenWindBarb
+#ifdef Q_MOC_RUN
+    : public WindBarbChart
+#else
+    : public WindBarbItem<WindProfileFrame<Cdl5FifteenRange>>
+#endif
+{
+    Q_OBJECT
+    QML_ELEMENT
+public:
+    explicit Cdl5FifteenWindBarb(QQuickItem *parent = nullptr) : WindBarbItem(parent) {}
+    Q_INVOKABLE void appendProfiles(const Cdl5Profiles &profiles)
+    { appendColumn(std::get<1>(profiles).profile); }
+};
+
+class Cdl5FifteenSpectrum : public SurfaceItem
+{
+    Q_OBJECT
+    QML_ELEMENT
+public:
+    explicit Cdl5FifteenSpectrum(QQuickItem *parent = nullptr) : SurfaceItem(parent) {}
+    Q_INVOKABLE bool setData(const Cdl5Channels &channels, double low, double high, int source = 0)
+    {
+        return channels && setSpectrum(std::get<1>(*channels).displaySpectrum(source), low, high);
+    }
+};
+
+class Cdl5FifteenRadialWind : public Wind2DItem
+{
+    Q_OBJECT
+    QML_ELEMENT
+public:
+    explicit Cdl5FifteenRadialWind(QQuickItem *parent = nullptr) : Wind2DItem(parent) {}
+    Q_INVOKABLE void setData(const Cdl5Channels &channels)
+    {
+        if (channels) setRadialWind(std::get<1>(*channels).radialWind);
+    }
+};
+
+class Cdl5FifteenCNR : public Wind2DItem
+{
+    Q_OBJECT
+    QML_ELEMENT
+public:
+    explicit Cdl5FifteenCNR(QQuickItem *parent = nullptr) : Wind2DItem(parent) {}
+    Q_INVOKABLE void setData(const Cdl5Channels &channels)
+    {
+        if (channels) setCNR(std::get<1>(*channels).cnr);
+    }
+};
+
 class Cdl5ThirtyWindBarb
 #ifdef Q_MOC_RUN
     : public WindBarbChart
@@ -303,71 +330,9 @@ class Cdl5ThirtyWindBarb
 public:
     explicit Cdl5ThirtyWindBarb(QQuickItem *parent = nullptr) : WindBarbItem(parent) {}
     Q_INVOKABLE void appendProfiles(const Cdl5Profiles &profiles)
-    { appendColumn(std::get<1>(profiles).profile); }
-};
-
-// 末端仅提供 Qt 入口；历史和绘制由 ChartCore 的模板实现。
-class Cdl5FifteenWindBarb
-#ifdef Q_MOC_RUN
-    : public WindBarbChart
-#else
-    : public WindBarbItem<WindProfileFrame<Cdl5MixedRange>>
-#endif
-{
-    Q_OBJECT
-    QML_ELEMENT
-public:
-    explicit Cdl5FifteenWindBarb(QQuickItem *parent = nullptr) : WindBarbItem(parent) {}
-    Q_INVOKABLE void appendProfiles(const Cdl5Profiles &profiles)
     { appendColumn(std::get<2>(profiles).profile); }
 };
 
-// 仅适配 Qt 元对象；类型与只读份额直达绘图数值入口。
-class Cdl5SixSpectrum : public SurfaceItem
-{
-    Q_OBJECT
-    QML_ELEMENT
-public:
-    explicit Cdl5SixSpectrum(QQuickItem *parent = nullptr) : SurfaceItem(parent) {}
-    Q_INVOKABLE bool setData(const Cdl5Channels &channels, double low, double high, int source = 0)
-    {
-        if (!channels) return false;
-        const auto &channel = std::get<0>(*channels);
-        if (source == Cdl5::DenoisedDisplaySource)
-            return setSpectrum<Cdl5SixFrame>(channel.denoisedPart(0), {}, low, high);
-        return setSpectrum(channel.displaySpectrum(source), low, high);
-    }
-};
-
-// 仅适配 Qt 元对象；类型与只读份额直达绘图数值入口。
-class Cdl5SixRadialWind : public Wind2DItem
-{
-    Q_OBJECT
-    QML_ELEMENT
-public:
-    explicit Cdl5SixRadialWind(QQuickItem *parent = nullptr) : Wind2DItem(parent) {}
-    Q_INVOKABLE void setData(const Cdl5Channels &channels)
-    {
-        if (!channels) return;
-        setRadialWind(std::get<0>(*channels).radialWind);
-    }
-};
-
-// 仅适配 Qt 元对象；类型与只读份额直达绘图数值入口。
-class Cdl5SixCNR : public Wind2DItem
-{
-    Q_OBJECT
-    QML_ELEMENT
-public:
-    explicit Cdl5SixCNR(QQuickItem *parent = nullptr) : Wind2DItem(parent) {}
-    Q_INVOKABLE void setData(const Cdl5Channels &channels)
-    {
-        if (!channels) return;
-        setCNR(std::get<0>(*channels).cnr);
-    }
-};
-
-// 仅适配 Qt 元对象；类型与只读份额直达绘图数值入口。
 class Cdl5ThirtySpectrum : public SurfaceItem
 {
     Q_OBJECT
@@ -376,15 +341,10 @@ public:
     explicit Cdl5ThirtySpectrum(QQuickItem *parent = nullptr) : SurfaceItem(parent) {}
     Q_INVOKABLE bool setData(const Cdl5Channels &channels, double low, double high, int source = 0)
     {
-        if (!channels) return false;
-        const auto &channel = std::get<1>(*channels);
-        if (source == Cdl5::DenoisedDisplaySource)
-            return setSpectrum<Cdl5ThirtyFrame>(channel.denoisedPart(0), {}, low, high);
-        return setSpectrum(channel.displaySpectrum(source), low, high);
+        return channels && setSpectrum(std::get<2>(*channels).displaySpectrum(source), low, high);
     }
 };
 
-// 仅适配 Qt 元对象；类型与只读份额直达绘图数值入口。
 class Cdl5ThirtyRadialWind : public Wind2DItem
 {
     Q_OBJECT
@@ -393,12 +353,10 @@ public:
     explicit Cdl5ThirtyRadialWind(QQuickItem *parent = nullptr) : Wind2DItem(parent) {}
     Q_INVOKABLE void setData(const Cdl5Channels &channels)
     {
-        if (!channels) return;
-        setRadialWind(std::get<1>(*channels).radialWind);
+        if (channels) setRadialWind(std::get<2>(*channels).radialWind);
     }
 };
 
-// 仅适配 Qt 元对象；类型与只读份额直达绘图数值入口。
 class Cdl5ThirtyCNR : public Wind2DItem
 {
     Q_OBJECT
@@ -407,55 +365,57 @@ public:
     explicit Cdl5ThirtyCNR(QQuickItem *parent = nullptr) : Wind2DItem(parent) {}
     Q_INVOKABLE void setData(const Cdl5Channels &channels)
     {
-        if (!channels) return;
-        setCNR(std::get<1>(*channels).cnr);
+        if (channels) setCNR(std::get<2>(*channels).cnr);
     }
 };
 
-// 仅适配 Qt 元对象；类型与只读份额直达绘图数值入口。
-class Cdl5FifteenSpectrum : public SurfaceItem
+class Cdl5SixtyWindBarb
+#ifdef Q_MOC_RUN
+    : public WindBarbChart
+#else
+    : public WindBarbItem<WindProfileFrame<Cdl5SixtyRange>>
+#endif
 {
     Q_OBJECT
     QML_ELEMENT
 public:
-    explicit Cdl5FifteenSpectrum(QQuickItem *parent = nullptr) : SurfaceItem(parent) {}
+    explicit Cdl5SixtyWindBarb(QQuickItem *parent = nullptr) : WindBarbItem(parent) {}
+    Q_INVOKABLE void appendProfiles(const Cdl5Profiles &profiles)
+    { appendColumn(std::get<3>(profiles).profile); }
+};
+
+class Cdl5SixtySpectrum : public SurfaceItem
+{
+    Q_OBJECT
+    QML_ELEMENT
+public:
+    explicit Cdl5SixtySpectrum(QQuickItem *parent = nullptr) : SurfaceItem(parent) {}
     Q_INVOKABLE bool setData(const Cdl5Channels &channels, double low, double high, int source = 0)
     {
-        if (!channels) return false;
-        const auto &channel = std::get<2>(*channels);
-        if (source == Cdl5::DenoisedDisplaySource) {
-            const auto farPart = channel.denoisedPart(1);
-            return !farPart.empty() && setSpectrum<Cdl5MixedFrame>(channel.denoisedPart(0),
-                farPart.subspan(Cdl5::FirstFarGate * Cdl5::Columns), low, high);
-        }
-        return setSpectrum(channel.displaySpectrum(source), low, high);
+        return channels && setSpectrum(std::get<3>(*channels).displaySpectrum(source), low, high);
     }
 };
 
-// 仅适配 Qt 元对象；类型与只读份额直达绘图数值入口。
-class Cdl5FifteenRadialWind : public Wind2DItem
+class Cdl5SixtyRadialWind : public Wind2DItem
 {
     Q_OBJECT
     QML_ELEMENT
 public:
-    explicit Cdl5FifteenRadialWind(QQuickItem *parent = nullptr) : Wind2DItem(parent) {}
+    explicit Cdl5SixtyRadialWind(QQuickItem *parent = nullptr) : Wind2DItem(parent) {}
     Q_INVOKABLE void setData(const Cdl5Channels &channels)
     {
-        if (!channels) return;
-        setRadialWind(std::get<2>(*channels).radialWind);
+        if (channels) setRadialWind(std::get<3>(*channels).radialWind);
     }
 };
 
-// 仅适配 Qt 元对象；类型与只读份额直达绘图数值入口。
-class Cdl5FifteenCNR : public Wind2DItem
+class Cdl5SixtyCNR : public Wind2DItem
 {
     Q_OBJECT
     QML_ELEMENT
 public:
-    explicit Cdl5FifteenCNR(QQuickItem *parent = nullptr) : Wind2DItem(parent) {}
+    explicit Cdl5SixtyCNR(QQuickItem *parent = nullptr) : Wind2DItem(parent) {}
     Q_INVOKABLE void setData(const Cdl5Channels &channels)
     {
-        if (!channels) return;
-        setCNR(std::get<2>(*channels).cnr);
+        if (channels) setCNR(std::get<3>(*channels).cnr);
     }
 };

@@ -45,23 +45,6 @@ function connectPlotPages() {
     nav.hidden = false;
 }
 
-function connectPlotControls(spectrum, mesh, selectSpectrum, report) {
-    reset.addEventListener("click", () => {
-        mesh.reset();
-        spectrum.reset();
-    });
-    source.addEventListener("change", () => selectSpectrum().catch(report));
-    spectrumRange.addEventListener("input", () => rangeHigh.setCustomValidity(""));
-    spectrumRange.addEventListener("submit", (event) => {
-        event.preventDefault();
-        if (spectrum.setRange(rangeLow.valueAsNumber, rangeHigh.valueAsNumber)) return;
-        rangeHigh.setCustomValidity("请输入可用于显示且按升序排列的量程端点");
-        rangeHigh.reportValidity();
-    });
-    for (const control of [reset, source, spectrumRange.querySelector("fieldset")])
-        control.disabled = false;
-}
-
 function openSocket(path) {
     const scheme = location.protocol === "https:" ? "wss:" : "ws:";
     return new WebSocket(`${scheme}//${location.host}${path}`);
@@ -107,38 +90,104 @@ function connectCaptureControls() {
     connect();
 }
 
+function channelSlots() {
+    const templates = ["spectrum", "wind", "radial", "wind-barbs", "barb-slot"]
+        .map((id) => document.getElementById(id));
+    return spacings.map((spacing, slot) => {
+        const plots = templates.map((template) => {
+            if (slot === 0) return template;
+            const clone = template.cloneNode(true);
+            for (const node of [clone, ...clone.querySelectorAll("[id]")]) node.id += `-${slot}`;
+            clone.hidden = true;
+            template.parentElement.append(clone);
+            return clone;
+        });
+        return { ranges: Array.from({ length: rows }, (_, index) => index * spacing),
+            plots, pendingWind: [], pendingProfiles: [] };
+    });
+}
+
 function initializeStream() {
     const frequency = Array.from({ length: columns }, (_, index) => (15 + index) * 250 / 256);
     const historyCapacity = 300;
-    const sections = [{ slot: 1, first: 0, count: rows }, { slot: 3, first: 60, count: rows - 60 }];
-    const ranges = sections.flatMap(({ slot, first, count }) =>
-        Array.from({ length: count }, (_, i) => (first + i) * spacings[slot]));
-
-    document.querySelector("#capture-summary").textContent = "板端谱流 · 15/60 m 混合";
+    const historyMs = 24 * 60 * 60 * 1000;
+    const channels = channelSlots();
+    const gateWidth = document.getElementById("gate-width");
+    gateWidth.replaceChildren(...spacings.map((spacing, slot) => new Option(`${spacing} m`, slot)));
+    document.querySelector("#capture-summary").textContent = "板端谱流 · 四路独立距离门";
     connectCaptureControls();
     const timeOptions = { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" };
     const wholeTime = new Intl.DateTimeFormat("zh-CN", timeOptions);
     const fractionalTime = new Intl.DateTimeFormat("zh-CN", { ...timeOptions, fractionalSecondDigits: 3 });
     let firstTimeMs;
-    const mesh = new WindMesh(document.querySelector("#wind"), ranges, historyCapacity, null, 1,
-        (seconds, decimals) => firstTimeMs === undefined ? ""
-            : (decimals ? fractionalTime : wholeTime).format(Number(firstTimeMs) + seconds * 1000));
-    const radialPage = document.querySelector("#radial-page");
-    const profile = new RadialProfile(radialPage, ranges, { wind: [-90, 90], cnr: [-50, 50] });
-    const barbs = new WindBarbPlot(document.querySelector("#wind-barbs"),
-        document.querySelector("#barb-status"), document.querySelector("#reset-barbs"),
-        [ranges[0], ranges.at(-1)]);
-    connectPlotPages();
-    document.querySelector("#graphics-status").textContent = `WebGL 2 · ${mesh.adapter}`;
-    status.textContent = `0 帧 × ${ranges.length} 门 · 等待谱流`;
+    const formatTime = (seconds, decimals) => firstTimeMs === undefined ? ""
+        : (decimals ? fractionalTime : wholeTime).format(Number(firstTimeMs) + seconds * 1000);
 
     const worker = new Worker("./worker.mjs", { type: "module" });
+    let activeSlot = 0;
+    let powerRange = [0, 0];
     let socket;
     let retry;
     let streamStopped = false;
-    let spectrum;
     let requestId = 0;
-    const display = () => ({ source: Number(source.value), sections });
+    const display = () => ({ source: Number(source.value), slot: activeSlot });
+    const activeChannel = () => channels[activeSlot];
+
+    function showStatus(channel) {
+        status.textContent = channel.latest
+            ? `${channel.mesh.count} 帧 × ${rows} 门 · 帧序 ${channel.latest.header.frameSeq}`
+            : `0 帧 × ${rows} 门 · 等待谱流`;
+    }
+
+    function requestSpectrum() {
+        if (activeChannel().latest)
+            worker.postMessage({ kind: "display-spectrum", id: ++requestId, display: display() });
+    }
+
+    function selectChannel(slot) {
+        for (const element of activeChannel().plots) element.hidden = true;
+        activeSlot = slot;
+        const channel = activeChannel();
+        for (const element of channel.plots) element.hidden = false;
+        if (!channel.mesh) {
+            const [, wind, radial, barbs, sidebar] = channel.plots;
+            const { ranges } = channel;
+            channel.mesh = new WindMesh(wind, ranges, historyCapacity, null, 1, formatTime);
+            channel.radial = new RadialProfile(radial, ranges, { wind: [-90, 90], cnr: [-50, 50] });
+            channel.barbs = new WindBarbPlot(barbs, sidebar.querySelector("p"), sidebar.querySelector("button"),
+                [ranges[0], ranges.at(-1)]);
+            for (const [time, data] of channel.pendingProfiles) channel.barbs.append(time, data);
+            channel.pendingProfiles.length = 0;
+        }
+        for (const [wind, time] of channel.pendingWind) channel.mesh.append(wind, time);
+        channel.pendingWind.length = 0;
+        if (channel.latest) channel.radial.setFrame(channel.latest);
+        reset.disabled = false;
+        spectrumRange.querySelector("fieldset").disabled = !channel.spectrum;
+        showStatus(channel);
+        requestSpectrum();
+    }
+
+    gateWidth.addEventListener("change", () => selectChannel(Number(gateWidth.value)));
+    reset.addEventListener("click", () => {
+        activeChannel().mesh.reset();
+        activeChannel().spectrum?.reset();
+    });
+    source.addEventListener("change", requestSpectrum);
+    spectrumRange.addEventListener("input", () => rangeHigh.setCustomValidity(""));
+    spectrumRange.addEventListener("submit", (event) => {
+        event.preventDefault();
+        const range = [rangeLow.valueAsNumber, rangeHigh.valueAsNumber];
+        if (activeChannel().spectrum?.setRange(...range)) {
+            powerRange = range;
+            for (const channel of channels) {
+                if (channel !== activeChannel()) channel.spectrum?.setRange(...range);
+            }
+        } else {
+            rangeHigh.setCustomValidity("请输入可用于显示且按升序排列的量程端点");
+            rangeHigh.reportValidity();
+        }
+    });
 
     function report(error) {
         streamStopped = true;
@@ -162,53 +211,53 @@ function initializeStream() {
     function updateWind({ header, values }) {
         const radial = new Float64Array(values);
         if (radial.length !== spacings.length * rows * 2) throw new Error("径向风和 CNR 缓冲区尺寸不符");
-        const wind = new Float64Array(ranges.length);
-        const cnr = new Float64Array(ranges.length);
-        let offset = 0;
-        for (const { slot, first, count } of sections) {
-            const start = slot * 2 * rows + first;
-            wind.set(radial.subarray(start, start + count), offset);
-            cnr.set(radial.subarray(start + rows, start + rows + count), offset);
-            offset += count;
-        }
         firstTimeMs ??= header.frameTimeMs;
-        mesh.append(wind, Number(header.frameTimeMs - firstTimeMs) / 1000);
-        profile.setFrame({ header, wind, cnr });
-        status.textContent = `${mesh.count} 帧 × ${ranges.length} 门 · 帧序 ${header.frameSeq}`;
+        const time = Number(header.frameTimeMs - firstTimeMs) / 1000;
+        for (const [slot, channel] of channels.entries()) {
+            const start = slot * 2 * rows;
+            const wind = radial.subarray(start, start + rows);
+            channel.latest = { header, wind, cnr: radial.subarray(start + rows, start + 2 * rows) };
+            if (slot === activeSlot) {
+                channel.mesh.append(wind, time);
+                channel.radial.setFrame(channel.latest);
+            } else {
+                channel.pendingWind.push([wind, time]);
+                if (channel.pendingWind.length > historyCapacity) channel.pendingWind.shift();
+            }
+        }
+        source.disabled = false;
+        showStatus(activeChannel());
     }
 
-    function updateSpectrum(result) {
-        if (result.source !== Number(source.value)) return;
-        const z = new Float32Array(ranges.length * columns);
-        if (result.parts.length !== sections.length) throw new Error("功率谱分段数不符");
-        let offset = 0;
-        for (const [i, part] of result.parts.entries()) {
-            const section = new Float32Array(part);
-            if (section.length !== sections[i].count * columns) throw new Error("功率谱门段尺寸不符");
-            z.set(section, offset);
-            offset += section.length;
+    function updateSpectrum({ slot, source: shownSource, values }) {
+        if (slot !== activeSlot || shownSource !== Number(source.value)) return;
+        const z = new Float32Array(values);
+        if (z.length !== rows * columns) throw new Error("功率谱尺寸不符");
+        const channel = activeChannel();
+        if (!channel.spectrum) {
+            channel.spectrum = new SpectrumPlot(channel.plots[0], channel.ranges, frequency, [z]);
+            channel.spectrum.setRange(...powerRange);
+            spectrumRange.querySelector("fieldset").disabled = false;
+        } else {
+            channel.spectrum.setSpectrum(z);
         }
-        if (!spectrum) {
-            spectrum = new SpectrumPlot(document.querySelector("#spectrum"), ranges, frequency, [z]);
-            connectPlotControls(spectrum, mesh, async () => {
-                worker.postMessage({ kind: "display-spectrum", id: ++requestId, display: display() });
-            }, report);
-        }
-        spectrum.setSpectrum(z);
     }
 
     function appendBarbs({ header, profile: values }) {
         const allLayers = new Float64Array(values);
-        if (allLayers.length !== spacings.length * rows * profileFields) throw new Error("风廓线缓冲区尺寸不符");
-        const layers = new Float64Array(ranges.length * profileFields);
-        let offset = 0;
-        for (const { slot, first, count } of sections) {
-            const start = (slot * rows + first) * profileFields;
-            const size = count * profileFields;
-            layers.set(allLayers.subarray(start, start + size), offset);
-            offset += size;
+        const size = rows * profileFields;
+        if (allLayers.length !== spacings.length * size) throw new Error("风廓线缓冲区尺寸不符");
+        const time = Number(header.frameTimeMs);
+        for (const [slot, channel] of channels.entries()) {
+            const layers = allLayers.subarray(slot * size, (slot + 1) * size);
+            if (channel.barbs) {
+                channel.barbs.append(time, layers);
+            } else {
+                const history = channel.pendingProfiles;
+                history.push([time, layers]);
+                while (history[0][0] < time - historyMs) history.shift();
+            }
         }
-        barbs.append(Number(header.frameTimeMs), layers);
     }
 
     worker.addEventListener("error", (event) => report(new Error(event.message || "谱流 Worker 启动失败")));
@@ -226,6 +275,10 @@ function initializeStream() {
             report(error);
         }
     });
+
+    selectChannel(0);
+    connectPlotPages();
+    document.querySelector("#graphics-status").textContent = `WebGL 2 · ${activeChannel().mesh.adapter}`;
 }
 
 try {

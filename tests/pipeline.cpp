@@ -55,14 +55,9 @@ QByteArray fixtureFrame()
         const double bin = static_cast<double>(i % Cdl5::Columns);
         for (int slot = 0; slot < Cdl5::Channels; ++slot) {
             float value = float(slot) + 1.25f;
-            if (slot == 1 && gate >= Cdl5::Rows - 2) {
-                const double offset = (bin - (gate == Cdl5::Rows - 1 ? 72.0 : 66.0)) / 4.0;
-                value += static_cast<float>(7.0 + 80.0 * std::exp(-0.5 * offset * offset));
-            } else if (slot == 3 && std::abs(gate - Cdl5::FirstFarGate) <= 1) {
-                // The left neighbor of the first visible 60 m gate has a stronger, separate peak.
-                const bool left = gate < Cdl5::FirstFarGate;
-                const double offset = (bin - (left ? 36.0 : 121.0)) / 5.0;
-                value += static_cast<float>(7.0 + (left ? 360.0 : 45.0) * std::exp(-0.5 * offset * offset));
+            if (gate == 1 || gate >= Cdl5::Rows - 2) {
+                const double offset = (bin - (66.0 + slot * 10.0 + (gate == Cdl5::Rows - 1 ? 6.0 : 0.0))) / 4.0;
+                value += static_cast<float>(7.0 + (80.0 + slot * 10.0) * std::exp(-0.5 * offset * offset));
             }
             qToLittleEndian(std::bit_cast<quint32>(value), frame.data() + (i + 1) * 32 + slot * 4);
         }
@@ -144,7 +139,7 @@ void verifyGateMean(const QByteArray &frame, int slot, const std::array<int, 3> 
     const auto expected = RadialWindCalculation::Calc<Gate, Cdl5Frequency, Cdl5Wind>(
         [&](std::size_t) { return GaussFit(fine, initial).params; });
     check(std::abs(ws - (*expected.ws)[0]) < 1e-9 && std::abs(cnr - (*expected.cnr)[0]) < 1e-9,
-          "seam wind and CNR use the native channel's three-gate window");
+          "edge wind and CNR use the native channel's three-gate window");
 }
 
 bool matchesSavedNumber(double value, const QJsonValue &saved)
@@ -232,16 +227,8 @@ int main(int argc, char **argv)
               "all display channels share an interval estimated from their frame time and accumulation");
     }
 
-    const auto &mixed = std::get<2>(*latest);
-    const auto &nativeFifteen = std::get<1>(completed->channels());
-    const auto &nativeSixty = std::get<3>(completed->channels());
-    check(mixed.denoisedPart(0).data() == nativeFifteen.denoisedPart(0).data()
-          && mixed.denoisedPart(1).data() == nativeSixty.denoisedPart(0).data(),
-          "mixed display shares both native background-subtracted arrays");
+    check(latest.get() == &completed->channels(), "all plots borrow the four native channel arrays");
     const auto capturedAt = completed->frameTime();
-    const auto &mixedProfile = std::get<2>(profiles).profile;
-    check(std::get<2>(profiles).name == mixed.name, "mixed profile keeps its acquisition channel name");
-    check(mixedProfile && mixedProfile->size() == Cdl5::MixedGateCount, "display has the stitched profile");
     const auto frameFile = QString::fromStdString(AcqSaver::fileName("wind", capturedAt));
     const auto profileFile = QString::fromStdString(AcqSaver::fileName("profile", capturedAt));
     const auto saved = savedJson(output.filePath("probe/" + frameFile));
@@ -249,37 +236,34 @@ int main(int argc, char **argv)
     verifySaved(saved, savedProfile, frame);
     const auto nativeChannels = saved.value("channels").toArray();
     const auto nativeProfiles = savedProfile.value("channels").toArray();
-    for (int gate : {Cdl5::Rows - 1, Cdl5::Rows, Cdl5::Rows + 1, Cdl5::MixedGateCount - 1}) {
-        const bool farSegment = gate >= Cdl5::Rows;
-        const int slot = farSegment ? 3 : 1;
-        const int sourceGate = farSegment ? gate - Cdl5::Rows + Cdl5::FirstFarGate : gate;
-        for (int bin = 0; bin < Cdl5::Columns; ++bin) {
-            const double original = originalPower(frame, slot, sourceGate, bin);
-            check(mixed.spectrum->row(gate)[bin] == original, "mixed raw spectrum uses the corresponding slot");
+    const auto verifyDisplay = [&]<std::size_t Slot>() {
+        const auto &display = std::get<Slot>(*latest);
+        const auto &profile = std::get<Slot>(profiles);
+        check(display.denoised && profile.name == display.name && profile.profile
+              && profile.profile->size() == Cdl5::Rows, "display exposes its complete native spectrum and wind profile");
+        const auto native = nativeChannels[Slot].toObject();
+        const auto savedHeights = nativeProfiles[Slot].toObject();
+        for (int gate : {0, 1, Cdl5::Rows - 1}) {
+            for (int bin = 0; bin < Cdl5::Columns; ++bin)
+                check(display.spectrum->row(gate)[bin] == originalPower(frame, Slot, gate, bin),
+                      "display raw spectrum keeps its own slot and gate");
+            check(matchesSavedNumber((*display.radialWind)[gate], native.value("radialWind").toArray()[gate])
+                  && matchesSavedNumber((*display.cnr)[gate], native.value("cnr").toArray()[gate]),
+                  "display wind and CNR match the saved native channel");
+            const auto &wind = (*profile.profile)[gate];
+            const auto savedVertical = savedHeights.value("verticalSpeed").toArray()[gate];
+            check(wind ? matchesSavedNumber((*wind)[2][0], savedVertical) : savedVertical.isNull(),
+                  "display wind profile matches the saved native channel");
         }
-        for (std::size_t stage = 0; stage < mixed.smoothed.size(); ++stage) {
-            const auto nativeRow = farSegment ? nativeSixty.smoothed[stage]->row(sourceGate)
-                                             : nativeFifteen.smoothed[stage]->row(sourceGate);
-            check(std::ranges::equal(mixed.smoothed[stage]->row(gate), nativeRow),
-                  "each smoothed display spectrum splices the native fitting input");
+        if (!replay) {
+            constexpr int last = Cdl5::Rows - 1;
+            verifyGateMean(frame, Slot, {0, 0, 1}, (*display.radialWind)[0], (*display.cnr)[0]);
+            verifyGateMean(frame, Slot, {last - 1, last, last}, (*display.radialWind)[last], (*display.cnr)[last]);
         }
-        const auto native = nativeChannels[slot].toObject();
-        check(matchesSavedNumber((*mixed.radialWind)[gate], native.value("radialWind").toArray()[sourceGate])
-              && matchesSavedNumber((*mixed.cnr)[gate], native.value("cnr").toArray()[sourceGate]),
-              "display winds and CNR match the saved uniform channels at the seam");
-        const QJsonValue savedVertical = nativeProfiles[slot].toObject().value("verticalSpeed").toArray()[sourceGate];
-        const auto &displayWind = (*mixedProfile)[gate];
-        check(displayWind ? matchesSavedNumber((*displayWind)[2][0], savedVertical) : savedVertical.isNull(),
-              "display profile is stitched from the uniform profiles");
-    }
-    if (!replay) {
-        const auto nearGate = Cdl5::Rows - 1;
-        const auto farGate = Cdl5::FirstFarGate;
-        verifyGateMean(frame, 1, {nearGate - 1, nearGate, nearGate},
-                       (*mixed.radialWind)[nearGate], (*mixed.cnr)[nearGate]);
-        verifyGateMean(frame, 3, {farGate - 1, farGate, farGate + 1},
-                       (*mixed.radialWind)[Cdl5::Rows], (*mixed.cnr)[Cdl5::Rows]);
-    }
+    };
+    [&]<std::size_t... Slots>(std::index_sequence<Slots...>) {
+        (verifyDisplay.template operator()<Slots>(), ...);
+    }(std::make_index_sequence<std::tuple_size_v<Cdl5Collector::Frame>>{});
     backend.close();
-    std::cout << "PASS UDP -> four saved uniform channels and profiles, three display channels\n";
+    std::cout << "PASS UDP -> four native channels for display, wind profiles and saving\n";
 }

@@ -1,5 +1,5 @@
 import createModule from "./build/cdl5.mjs";
-import { channels, columns, decodeSpectrum, points, rows, v5Bytes } from "./spectrum-frame.mjs";
+import { channels, decodeSpectrum, points, rows, v5Bytes } from "./spectrum-frame.mjs";
 
 const wasm = await createModule();
 const stageValues = 5 * points + 10 * rows;
@@ -15,24 +15,20 @@ function output(pointer, length) {
     return wasm.HEAPF64.slice(first, first + length).buffer;
 }
 
-function displaySpectrum({ source, sections }) {
+function displaySpectrum({ source, slot }) {
     if (!latestSpectrum || (source !== 0 && source !== 1))
         throw new Error("No spectrum for the requested display source");
-    const parts = sections.map(({ slot, first, count }) => {
-        if (!Number.isInteger(slot) || slot < 0 || slot >= channels
-            || !Number.isInteger(first) || first < 0
-            || !Number.isInteger(count) || count < 1 || count > rows - first)
-            throw new Error("Invalid display spectrum section");
-        const start = first * columns;
-        const end = start + count * columns;
-        if (source === 0) {
-            const base = slot * points;
-            return latestSpectrum.raw.slice(base + start, base + end).buffer;
-        }
+    if (!Number.isInteger(slot) || slot < 0 || slot >= channels)
+        throw new Error("Invalid display spectrum channel");
+    let values;
+    if (source === 0) {
+        const base = slot * points;
+        values = latestSpectrum.raw.slice(base, base + points);
+    } else {
         const base = wasm._display_denoised(slot) / Float64Array.BYTES_PER_ELEMENT;
-        return Float32Array.from(wasm.HEAPF64.subarray(base + start, base + end)).buffer;
-    });
-    return { source, parts };
+        values = Float32Array.from(wasm.HEAPF64.subarray(base, base + points));
+    }
+    return { source, slot, values: values.buffer };
 }
 
 function currentBeam(pose) {
@@ -71,7 +67,7 @@ self.onmessage = ({ data }) => {
     try {
         if (data.kind === "display-spectrum") {
             const spectrum = displaySpectrum(data.display);
-            self.postMessage({ id: data.id, header: latestSpectrum.header, spectrum }, spectrum.parts);
+            self.postMessage({ id: data.id, header: latestSpectrum.header, spectrum }, [spectrum.values]);
             return;
         }
         if (data.kind === "profile") {
@@ -106,7 +102,7 @@ self.onmessage = ({ data }) => {
         const finished = clock?.();
         const transfers = [values];
         if (profile) transfers.push(profile);
-        if (spectrum) transfers.push(...spectrum.parts);
+        if (spectrum) transfers.push(spectrum.values);
         self.postMessage({
             id: data.id,
             values,
