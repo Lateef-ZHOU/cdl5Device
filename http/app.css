@@ -75,6 +75,24 @@ h2 { font-size: 15px; font-weight: 650; }
 }
 .readouts dd { color: #e8eff7; text-align: end; }
 #capture-state { color: var(--accent); }
+#saving[data-enabled="true"] { color: var(--accent); }
+#save-directory { min-width: 0; overflow-wrap: anywhere; }
+#storage-controls dt { flex-shrink: 0; }
+.capacity-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.capacity-row button { flex: none; }
+#directory-picker {
+    width: min(440px, 90vw);
+    padding: 16px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--panel);
+    color: inherit;
+    overflow-wrap: anywhere;
+}
+#directory-picker::backdrop { background: #0009; }
+#browse-path { margin: 9px 0; }
+#folders { display: grid; gap: 4px; overflow-y: auto; max-height: 45vh; margin-bottom: 14px; }
+#folders button { text-align: start; }
 .setting-row {
     display: grid;
     grid-template-columns: minmax(110px, auto) minmax(0, 1fr);

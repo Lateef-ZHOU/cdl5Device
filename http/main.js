@@ -50,6 +50,61 @@ function openSocket(path) {
     return new WebSocket(`${scheme}//${location.host}${path}`);
 }
 
+function storageControls(command) {
+    const section = document.querySelector("#storage-controls");
+    const saving = document.querySelector("#saving");
+    const directory = document.querySelector("#save-directory");
+    const capacity = document.querySelector("#capacity");
+    const warning = document.querySelector("#storage-notice");
+    const picker = document.querySelector("#directory-picker");
+    const path = document.querySelector("#browse-path");
+    const folders = document.querySelector("#folders");
+    document.querySelector("#choose-directory").onclick = () => command("listDirectories");
+    document.querySelector("#use-directory").onclick = () => {
+        command("saveDirectory", path.textContent);
+        picker.close();
+    };
+    document.querySelector("#cancel-directory").onclick = () => picker.close();
+    document.querySelector("#save-start").onclick = () => command("startSaving");
+    document.querySelector("#save-stop").onclick = () => command("stopSaving");
+    document.querySelector("#refresh-storage").onclick = () => command("storageStatus");
+
+    function folderButton(name, directory) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = name;
+        button.onclick = () => command("listDirectories", directory);
+        folders.append(button);
+    }
+    return (message) => {
+        if (message.type === "directories") {
+            path.textContent = message.directory;
+            folders.replaceChildren();
+            if (message.parent) folderButton("↑ 上一级", message.parent);
+            for (const item of message.directories) folderButton(item.name, item.path);
+            if (!picker.open) picker.showModal();
+            return;
+        }
+        if (message.type === "storageError") {
+            picker.close();
+            warning.textContent = message.message;
+            warning.hidden = false;
+            return;
+        }
+        section.hidden = !!message.unavailable;
+        if (section.hidden) { picker.close(); return; }
+        saving.textContent = message.saving ? "已开启" : "已关闭";
+        saving.dataset.enabled = String(message.saving);
+        directory.textContent = message.directory || "未选择";
+        const gib = (bytes) => (bytes / 2 ** 30).toFixed(2);
+        capacity.textContent = message.total > 0
+            ? `可用 ${gib(message.available)} / ${gib(message.total)} GiB · 约 ${Math.floor(message.available / message.frameBytes)} 帧`
+            : "可用空间未知";
+        warning.textContent = message.failure || "";
+        warning.hidden = !message.failure;
+    };
+}
+
 function connectCaptureControls() {
     const controls = document.querySelector("#capture-controls");
     const output = document.querySelector("#capture-state");
@@ -62,6 +117,10 @@ function connectCaptureControls() {
         socket = openSocket("/control");
         socket.addEventListener("message", ({ data }) => {
             const message = JSON.parse(data);
+            if (["storageState", "storageError", "directories"].includes(message.type)) {
+                receiveStorage(message);
+                return;
+            }
             if (message.type === "error") {
                 output.textContent = message.message;
                 return;
@@ -71,18 +130,20 @@ function connectCaptureControls() {
             if (output.textContent !== text) output.textContent = text;
         });
         socket.addEventListener("close", () => {
+            receiveStorage({ unavailable: true });
             output.textContent = "控制连接断开，正在重连";
             setTimeout(connect, 1000);
         });
     }
 
-    const command = (type) => {
+    const command = (type, directory) => {
         if (socket?.readyState !== WebSocket.OPEN) {
             output.textContent = "控制连接已断开，命令未发送";
             return;
         }
-        socket.send(JSON.stringify({ type }));
+        socket.send(JSON.stringify({ type, directory }));
     };
+    const receiveStorage = storageControls(command);
     start.addEventListener("click", () => command("start"));
     stop.addEventListener("click", () => command("stop"));
     controls.hidden = false;
