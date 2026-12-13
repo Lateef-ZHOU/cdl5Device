@@ -109,6 +109,32 @@
                     <button type="button" id="cancel-directory">取消</button>
                 </div>
             </dialog>
+            <details id="local-controls" class="device-section" open>
+                <summary>本地保存</summary>
+                <div class="device-section-body">
+                    <dl class="readouts">
+                        <div><dt>当前标签页</dt><dd id="local-state">正在打开本地存储</dd></div>
+                        <div><dt>浏览器已存</dt><dd id="local-count">—</dd></div>
+                    </dl>
+                    <div class="button-row">
+                        <button type="button" id="local-start">开启保存</button>
+                        <button type="button" id="local-stop" class="stop-button">关闭保存</button>
+                    </div>
+                    <button type="button" id="local-manage">导出与管理</button>
+                    <p>原谱 BIN · 径向风与 CNR、风廓线 JSON</p>
+                    <p id="local-notice" class="notice" role="status" hidden></p>
+                </div>
+            </details>
+            <dialog id="local-archive" aria-labelledby="local-title">
+                <h2 id="local-title">浏览器本地记录</h2>
+                <p>每批最多 100 帧。下载后保留记录，清理浏览器数据前请先导出。</p>
+                <select id="local-batches" aria-label="导出批次"></select>
+                <button type="button" id="local-download">下载 ZIP</button>
+                <div class="button-row">
+                    <button type="button" id="local-delete" class="stop-button">删除所选批次</button>
+                    <button type="button" id="local-close">返回</button>
+                </div>
+            </dialog>
             <details id="drawing-controls" class="device-section" open>
                 <summary>绘图</summary>
                 <div class="device-section-body">

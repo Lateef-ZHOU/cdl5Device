@@ -7,6 +7,9 @@ export function spectrumPage({ createPage, channels, receive }, send) {
         "/main.js": "main.js",
         "/spectrum-frame.mjs": "spectrum-frame.mjs",
         "/worker.mjs": "worker.mjs",
+        "/local-files.mjs": "local-files.mjs",
+        "/local-save.mjs": "local-save.mjs",
+        "/client-zip.js": "client-zip.js",
         "/build/cdl5.mjs": "wasm/cdl5.mjs",
         "/build/cdl5.wasm": "wasm/cdl5.wasm",
     });

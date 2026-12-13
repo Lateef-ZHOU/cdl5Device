@@ -1,5 +1,6 @@
 import createModule from "./build/cdl5.mjs";
 import { channels, decodeSpectrum, points, rows, v5Bytes } from "./spectrum-frame.mjs";
+import { localFiles } from "./local-files.mjs";
 
 const wasm = await createModule();
 const stageValues = 5 * points + 10 * rows;
@@ -91,6 +92,11 @@ self.onmessage = ({ data }) => {
             ? output(wasm._frame_snapshot(), channels * stageValues)
             : output(wasm._radial_output(), channels * rows * 2);
         const profile = stream ? updateProfile(stream.header) : null;
+        let files, saveError;
+        if (stream && data.saveLocal) {
+            try { files = localFiles(stream, values, profile); }
+            catch (error) { saveError = error.message; }
+        }
         let spectrum;
         if (keepDisplay) {
             latestSpectrum = {
@@ -106,6 +112,7 @@ self.onmessage = ({ data }) => {
         self.postMessage({
             id: data.id,
             values,
+            files, saveError,
             ...(clock ? {
                 queueMs: received - data.sent,
                 ingressMs: loaded - received,

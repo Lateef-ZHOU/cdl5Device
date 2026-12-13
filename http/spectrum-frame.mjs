@@ -8,6 +8,17 @@ export const v5Bytes = (points + 1) * v5RecordBytes;
 export const headerBytes = 64;
 export const payloadBytes = channels * points * Float32Array.BYTES_PER_ELEMENT;
 
+// 板端与浏览器保存同一份未扣本底的原谱。会话和帧序避免不同轮次同名。
+export function spectrumName({ frameTimeMs, sessionId, frameSeq, accumSec, pose, sync }) {
+    return [frameTimeMs, sessionId, frameSeq, accumSec,
+        pose?.azimuthDeg ?? "NA", pose?.elevationDeg ?? "NA", Number(sync)].join("_");
+}
+
+export function originalDoubles(payload) {
+    if (new Uint8Array(new Uint16Array([1]).buffer)[0] !== 1) throw new Error("原谱保存需要小端运行环境");
+    return new Float64Array(new Float32Array(payload.buffer, payload.byteOffset, channels * points));
+}
+
 const magic = 0x50534443; // ASCII CDSP, read as little endian
 const version = 1;
 const poseValid = 1;

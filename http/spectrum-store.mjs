@@ -1,9 +1,8 @@
 // 仅由板端 Node 服务导入，目录选择和文件写入使用同一个受限根目录。
 import { accessSync, constants, existsSync, readdirSync, readFileSync, realpathSync, statfsSync, statSync } from "node:fs";
 import { open, rename, unlink } from "node:fs/promises";
-import { endianness } from "node:os";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
-import { decodeSpectrum, payloadBytes } from "./spectrum-frame.mjs";
+import { decodeSpectrum, payloadBytes, originalDoubles, spectrumName } from "./spectrum-frame.mjs";
 
 const frameBytes = payloadBytes / Float32Array.BYTES_PER_ELEMENT * Float64Array.BYTES_PER_ELEMENT;
 
@@ -61,17 +60,12 @@ export function capacity(path) {
 export async function saveSpectrum(path, packet) {
     const directory = saveDirectory(path);
     if (volume(directory).available < frameBytes) throw new Error("板端剩余空间不足一帧");
-    if (endianness() !== "LE") throw new Error("原谱保存需要小端运行环境");
     // 已经由 packV5 去掉记录头和填充。直接加宽四路原谱，保留每路首门。
     const { header, payload } = decodeSpectrum(packet.buffer);
-    const { frameTimeMs, sessionId, frameSeq, accumSec, pose, sync } = header;
-    const name = [frameTimeMs, sessionId, frameSeq, accumSec,
-        pose?.azimuthDeg ?? "NA", pose?.elevationDeg ?? "NA", Number(sync)].join("_") + ".bin";
-    const destination = join(directory, name);
+    const destination = join(directory, spectrumName(header) + ".bin");
     const partial = destination + ".part";
     if (existsSync(destination)) throw new Error("同一帧原谱文件已存在");
-    const raw = new Float32Array(payload.buffer, payload.byteOffset, payload.byteLength / Float32Array.BYTES_PER_ELEMENT);
-    const output = new Float64Array(raw);
+    const output = originalDoubles(payload);
     const file = await open(partial, "wx", 0o600);
     try {
         try { await file.writeFile(output); }

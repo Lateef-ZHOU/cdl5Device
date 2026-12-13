@@ -75,12 +75,12 @@ h2 { font-size: 15px; font-weight: 650; }
 }
 .readouts dd { color: #e8eff7; text-align: end; }
 #capture-state { color: var(--accent); }
-#saving[data-enabled="true"] { color: var(--accent); }
+#saving[data-enabled="true"], #local-state[data-enabled="true"] { color: var(--accent); }
 #save-directory { min-width: 0; overflow-wrap: anywhere; }
 #storage-controls dt { flex-shrink: 0; }
 .capacity-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .capacity-row button { flex: none; }
-#directory-picker {
+#directory-picker, #local-archive {
     width: min(440px, 90vw);
     padding: 16px;
     border: 1px solid var(--line);
@@ -89,7 +89,8 @@ h2 { font-size: 15px; font-weight: 650; }
     color: inherit;
     overflow-wrap: anywhere;
 }
-#directory-picker::backdrop { background: #0009; }
+#directory-picker::backdrop, #local-archive::backdrop { background: #0009; }
+#local-archive[open] { display: grid; gap: 12px; }
 #browse-path { margin: 9px 0; }
 #folders { display: grid; gap: 4px; overflow-y: auto; max-height: 45vh; margin-bottom: 14px; }
 #folders button { text-align: start; }

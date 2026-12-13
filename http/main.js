@@ -3,6 +3,7 @@ import { WindMesh } from "./wind-mesh.js";
 import { RadialProfile } from "./radial-profile.js";
 import { WindBarbPlot, profileFields } from "./wind-barbs.js";
 import { rows, columns, spacings } from "./spectrum-frame.mjs";
+import { localSave } from "./local-save.mjs";
 
 const reset = document.querySelector("#reset");
 const source = document.querySelector("#source");
@@ -185,6 +186,7 @@ function initializeStream() {
         : (decimals ? fractionalTime : wholeTime).format(Number(firstTimeMs) + seconds * 1000);
 
     const worker = new Worker("./worker.mjs", { type: "module" });
+    const local = localSave();
     let activeSlot = 0;
     let powerRange = [0, 0];
     let socket;
@@ -262,7 +264,8 @@ function initializeStream() {
         socket = openSocket("/spectra");
         socket.binaryType = "arraybuffer";
         socket.addEventListener("message", ({ data: frame }) => {
-            worker.postMessage({ kind: "spectrum", id: ++requestId, frame, display: display() }, [frame]);
+            worker.postMessage({ kind: "spectrum", id: ++requestId, frame, display: display(),
+                saveLocal: local.enabled }, [frame]);
         });
         socket.addEventListener("close", () => {
             if (!streamStopped) retry = setTimeout(connectSpectrum, 1000);
@@ -329,6 +332,7 @@ function initializeStream() {
                 return;
             }
             if (data.error) throw new Error(data.error);
+            if (data.files || data.saveError) local.accept(data);
             if (data.values) updateWind(data);
             if (data.profile) appendBarbs(data);
             if (data.spectrum) updateSpectrum(data.spectrum);
