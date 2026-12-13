@@ -125,7 +125,8 @@ function initializeStream() {
     const radialPage = document.querySelector("#radial-page");
     const profile = new RadialProfile(radialPage, ranges, { wind: [-90, 90], cnr: [-50, 50] });
     const barbs = new WindBarbPlot(document.querySelector("#wind-barbs"),
-        document.querySelector("#barb-status"), document.querySelector("#reset-barbs"));
+        document.querySelector("#barb-status"), document.querySelector("#reset-barbs"),
+        [ranges[0], ranges.at(-1)]);
     connectPlotPages();
     document.querySelector("#graphics-status").textContent = `WebGL 2 · ${mesh.adapter}`;
     status.textContent = `0 帧 × ${ranges.length} 门 · 等待谱流`;
