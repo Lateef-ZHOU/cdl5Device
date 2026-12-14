@@ -24,20 +24,11 @@ function connectPlotPages() {
     const pages = Array.from(nav.querySelectorAll("[aria-controls]"), (button) => ({
         button, panel: document.getElementById(button.getAttribute("aria-controls")),
     }));
-    const drawing = document.querySelector("#drawing-controls");
-    const spectrumOptions = document.querySelector("#spectrum-options");
-    const barbOptions = document.querySelector("#barb-options");
     function select(panel) {
         for (const page of pages) {
             page.panel.hidden = page.panel !== panel;
             page.button.setAttribute("aria-pressed", String(!page.panel.hidden));
         }
-        const spectrum = panel.id === "overview-page";
-        const barbs = panel.id === "barb-page";
-        spectrumOptions.hidden = !spectrum;
-        reset.hidden = !spectrum && panel.id !== "wind-page";
-        barbOptions.hidden = !barbs;
-        drawing.hidden = reset.hidden && !barbs;
     }
     for (const { button, panel } of pages) {
         button.addEventListener("click", () => select(panel));
@@ -153,7 +144,7 @@ function connectCaptureControls() {
 }
 
 function channelSlots() {
-    const templates = ["spectrum", "wind", "radial", "wind-barbs", "barb-slot"]
+    const templates = ["spectrum", "wind", "radial", "wind-barbs"]
         .map((id) => document.getElementById(id));
     return spacings.map((spacing, slot) => {
         const plots = templates.map((template) => {
@@ -213,29 +204,24 @@ function initializeStream() {
         const channel = activeChannel();
         for (const element of channel.plots) element.hidden = false;
         if (!channel.mesh) {
-            const [, wind, radial, barbs, sidebar] = channel.plots;
+            const [, wind, radial, barbs] = channel.plots;
             const { ranges } = channel;
             channel.mesh = new WindMesh(wind, ranges, historyCapacity, null, 1, formatTime);
             channel.radial = new RadialProfile(radial, ranges, { wind: [-90, 90], cnr: [-50, 50] });
-            channel.barbs = new WindBarbPlot(barbs, sidebar.querySelector("p"), sidebar.querySelector("button"),
-                [ranges[0], ranges.at(-1)]);
+            channel.barbs = new WindBarbPlot(barbs, [ranges[0], ranges.at(-1)]);
             for (const [time, data] of channel.pendingProfiles) channel.barbs.append(time, data);
             channel.pendingProfiles.length = 0;
         }
         for (const [wind, time] of channel.pendingWind) channel.mesh.append(wind, time);
         channel.pendingWind.length = 0;
         if (channel.latest) channel.radial.setFrame(channel.latest);
-        reset.disabled = false;
         spectrumRange.querySelector("fieldset").disabled = !channel.spectrum;
         showStatus(channel);
         requestSpectrum();
     }
 
     gateWidth.addEventListener("change", () => selectChannel(Number(gateWidth.value)));
-    reset.addEventListener("click", () => {
-        activeChannel().mesh.reset();
-        activeChannel().spectrum?.reset();
-    });
+    reset.addEventListener("click", () => activeChannel().spectrum?.reset());
     source.addEventListener("change", requestSpectrum);
     spectrumRange.addEventListener("input", () => rangeHigh.setCustomValidity(""));
     spectrumRange.addEventListener("submit", (event) => {

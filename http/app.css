@@ -1,5 +1,5 @@
 p, h2, dl, dd { margin: 0; }
-p, output, label, legend, dl { color: var(--muted); font-size: 13px; }
+p, output, label, dl { color: var(--muted); font-size: 13px; }
 h2 { font-size: 15px; font-weight: 650; }
 .cdl5-plots {
     display: flex;
@@ -10,7 +10,9 @@ h2 { font-size: 15px; font-weight: 650; }
     padding: clamp(12px, 2vw, 24px);
 }
 .plot-pages { display: flex; flex-wrap: wrap; gap: 6px; }
-.gate-width { display: flex; align-items: center; gap: 6px; margin-inline-start: auto; }
+.gate-width, .spectrum-header label { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.gate-width { margin-inline-start: auto; }
+.gate-width select, .spectrum-header select { width: auto; }
 .plot-pages button { min-height: 34px; padding-inline: 12px; }
 .plot-pages button[aria-pressed="true"] { color: #d1fffa; background: #183736; border-color: #32615e; }
 .plot-stack { flex: 1; min-height: 0; }
@@ -36,6 +38,40 @@ h2 { font-size: 15px; font-weight: 650; }
     border-bottom: 1px solid var(--line);
 }
 .panel-header p { font-size: 12px; }
+#overview-page { container-type: inline-size; }
+.spectrum-header { display: grid; grid-template-columns: 1fr auto auto; gap: 8px 16px; }
+#spectrum-range { min-width: 0; }
+#spectrum-range fieldset {
+    display: grid;
+    grid-template-columns: 360px auto auto;
+    align-items: center;
+    gap: 7px 10px;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+}
+.range-row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 6px;
+    color: var(--muted);
+    font-size: 13px;
+}
+@container (max-width: 840px) {
+    .spectrum-header { grid-template-columns: 1fr auto; }
+    #spectrum-range { grid-column: 1 / -1; }
+    #spectrum-range fieldset { grid-template-columns: minmax(0, 1fr) auto auto; }
+}
+@container (max-width: 580px) {
+    #spectrum-range fieldset { grid-template-columns: 1fr auto; }
+    .range-row { grid-column: 1 / -1; }
+}
+@container (max-width: 360px) {
+    .range-row { grid-template-columns: auto minmax(0, 1fr) auto; }
+    .range-row button { grid-column: 3; grid-row: 1 / 3; }
+}
 .radial-channel { display: flex; flex: 1; flex-direction: column; min-height: 0; }
 .radial-frame { padding: 5px 13px 0; }
 .plot { flex: 1; width: 100%; height: 0; min-height: 0; }
@@ -63,7 +99,6 @@ h2 { font-size: 15px; font-weight: 650; }
 .colorbar { height: 7px; border-radius: 2px; background: linear-gradient(90deg, #19253c, #24579a, #18a9bc, #58cd79, #f2d65b, #e15a43); }
 .legend-labels { display: flex; justify-content: space-between; margin-top: 4px; color: var(--muted); font-size: 11px; }
 
-.drawing-options { display: grid; gap: 7px; }
 .device-section-body { overflow-wrap: anywhere; }
 .readouts > div {
     display: flex;
@@ -94,16 +129,7 @@ h2 { font-size: 15px; font-weight: 650; }
 #browse-path { margin: 9px 0; }
 #folders { display: grid; gap: 4px; overflow-y: auto; max-height: 45vh; margin-bottom: 14px; }
 #folders button { text-align: start; }
-.setting-row {
-    display: grid;
-    grid-template-columns: minmax(110px, auto) minmax(0, 1fr);
-    align-items: center;
-    gap: 7px;
-}
-.range-row { display: grid; gap: 7px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; }
-#spectrum-range fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
-#spectrum-range legend { margin: 0 0 4px; padding: 0; }
-.plot-pages button, select, input[type="number"] {
+.cdl5-plots button, select, input[type="number"] {
     min-height: 30px;
     border: 1px solid var(--line);
     border-radius: 4px;
@@ -115,8 +141,13 @@ h2 { font-size: 15px; font-weight: 650; }
 }
 input[type="number"], select { min-width: 0; width: 100%; }
 input::placeholder { color: var(--muted); }
-.plot-pages button { cursor: pointer; }
-.plot-pages button:hover:enabled { background: #203348; }
+.cdl5-plots button { cursor: pointer; }
+.cdl5-plots button:hover:enabled { background: #203348; }
+.spectrum-header button { padding-inline: 10px; }
+.range-row input { font-variant-numeric: tabular-nums; }
+.range-row button { background: #183736; color: #d1fffa; border-color: #32615e; }
+.range-row button:hover:enabled { background: #22504d; }
+.spectrum-header :disabled:is(input, button, select) { opacity: .55; cursor: default; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .notice { padding: 6px 8px; color: #ffbda2; background: #3a2528; border-radius: 4px; }
 

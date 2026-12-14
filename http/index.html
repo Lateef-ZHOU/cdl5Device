@@ -23,7 +23,28 @@
             </nav>
             <div class="plot-stack">
                 <section id="overview-page" class="panel" aria-labelledby="spectrum-heading">
-                    <header class="panel-header"><h2 id="spectrum-heading">3D 功率谱</h2></header>
+                    <header class="panel-header spectrum-header">
+                        <h2 id="spectrum-heading">3D 功率谱</h2>
+                        <label for="source">显示源
+                            <select id="source" disabled>
+                                <option value="0">原始谱</option>
+                                <option value="1">去本底谱</option>
+                            </select>
+                        </label>
+                        <form id="spectrum-range">
+                            <fieldset disabled aria-label="功率谱范围" aria-describedby="range-hint">
+                                <div class="range-row">
+                                    <span>量程</span>
+                                    <input name="low" type="number" step="any" value="0" placeholder="下限" required aria-label="功率量程下限">
+                                    <span aria-hidden="true">至</span>
+                                    <input name="high" type="number" step="any" value="0" placeholder="上限" required aria-label="功率量程上限">
+                                    <button type="submit">应用</button>
+                                </div>
+                                <p id="range-hint">两端相同为自动量程</p>
+                                <button id="reset" type="button">复位视图</button>
+                            </fieldset>
+                        </form>
+                    </header>
                     <div id="spectrum" class="plot spectrum" aria-label="功率谱三维曲面"></div>
                 </section>
                 <section id="wind-page" class="panel" aria-labelledby="wind-heading" hidden>
@@ -135,37 +156,6 @@
                     <button type="button" id="local-close">返回</button>
                 </div>
             </dialog>
-            <details id="drawing-controls" class="device-section" open>
-                <summary>绘图</summary>
-                <div class="device-section-body">
-                    <div id="spectrum-options" class="drawing-options">
-                        <label class="setting-row" for="source">功率谱显示源
-                            <select id="source" disabled>
-                                <option value="0">原始谱</option>
-                                <option value="1">去本底谱</option>
-                            </select>
-                        </label>
-                        <form id="spectrum-range">
-                            <fieldset disabled>
-                                <legend>功率谱范围</legend>
-                                <div class="range-row">
-                                    <input name="low" type="number" step="any" value="0" placeholder="下限" required aria-label="功率量程下限">
-                                    <input name="high" type="number" step="any" value="0" placeholder="上限" required aria-label="功率量程上限">
-                                    <button type="submit">应用</button>
-                                </div>
-                            </fieldset>
-                        </form>
-                        <p>两端数值相同时使用自动量程</p>
-                    </div>
-                    <button id="reset" type="button" disabled>复位视图</button>
-                    <div id="barb-options" class="drawing-options" hidden>
-                        <div id="barb-slot" class="drawing-options">
-                            <p id="barb-status">等待有效四束</p>
-                            <button id="reset-barbs" type="button" disabled>复位视图</button>
-                        </div>
-                    </div>
-                </div>
-            </details>
             <details class="device-section" open>
                 <summary>状态</summary>
                 <div id="overview-status" class="device-section-body">
