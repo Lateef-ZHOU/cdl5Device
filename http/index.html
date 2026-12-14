@@ -41,9 +41,9 @@
                                     <button type="submit">应用</button>
                                 </div>
                                 <p id="range-hint">两端相同为自动量程</p>
-                                <button id="reset" type="button">复位视图</button>
                             </fieldset>
                         </form>
+                        <label class="mirror">镜面遮蔽 (m)<input data-mirror="spectrum" type="number" min="0" step="any" required></label>
                     </header>
                     <div id="spectrum" class="plot spectrum" aria-label="功率谱三维曲面"></div>
                 </section>
@@ -54,6 +54,7 @@
                             <div class="colorbar"></div>
                             <div class="legend-labels"><span>0</span><span>24 m/s</span></div>
                         </div>
+                        <label class="mirror">镜面遮蔽 (m)<input data-mirror="mesh" type="number" min="0" step="any" required></label>
                     </header>
                     <div id="wind" class="plot wind">
                         <canvas class="axes" aria-hidden="true"></canvas>
@@ -63,6 +64,7 @@
                 <section id="radial-page" class="panel" aria-labelledby="radial-heading" hidden>
                     <header class="panel-header">
                         <h2 id="radial-heading">径向风与 CNR</h2>
+                        <label class="mirror">镜面遮蔽 (m)<input data-mirror="radial" type="number" min="0" step="any" required></label>
                     </header>
                     <div id="radial" class="radial-channel">
                         <p class="radial-frame">等待谱流</p>
@@ -73,6 +75,7 @@
                     <header class="panel-header">
                         <h2 id="barb-heading">风廓线</h2>
                         <p>半羽 2 m/s · 满羽 4 m/s</p>
+                        <label class="mirror">镜面遮蔽 (m)<input data-mirror="barbs" type="number" min="0" step="any" required></label>
                     </header>
                     <div id="wind-barbs" class="plot wind">
                         <canvas class="axes" aria-hidden="true"></canvas>

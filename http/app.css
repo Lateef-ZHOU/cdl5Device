@@ -10,7 +10,7 @@ h2 { font-size: 15px; font-weight: 650; }
     padding: clamp(12px, 2vw, 24px);
 }
 .plot-pages { display: flex; flex-wrap: wrap; gap: 6px; }
-.gate-width, .spectrum-header label { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.gate-width, .panel-header label { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
 .gate-width { margin-inline-start: auto; }
 .gate-width select, .spectrum-header select { width: auto; }
 .plot-pages button { min-height: 34px; padding-inline: 12px; }
@@ -31,19 +31,21 @@ h2 { font-size: 15px; font-weight: 650; }
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    justify-content: space-between;
+    justify-content: flex-end;
     gap: 5px 12px;
     padding: 9px 13px;
     min-height: 36px;
     border-bottom: 1px solid var(--line);
 }
+.panel-header h2 { margin-inline-end: auto; }
 .panel-header p { font-size: 12px; }
+.panel-header .mirror input { width: 92px; color: #e8eff7; }
 #overview-page { container-type: inline-size; }
-.spectrum-header { display: grid; grid-template-columns: 1fr auto auto; gap: 8px 16px; }
+.spectrum-header { display: grid; grid-template-columns: 1fr auto auto auto; gap: 8px 12px; }
 #spectrum-range { min-width: 0; }
 #spectrum-range fieldset {
     display: grid;
-    grid-template-columns: 360px auto auto;
+    grid-template-columns: 350px auto;
     align-items: center;
     gap: 7px 10px;
     min-width: 0;
@@ -59,14 +61,17 @@ h2 { font-size: 15px; font-weight: 650; }
     color: var(--muted);
     font-size: 13px;
 }
-@container (max-width: 840px) {
-    .spectrum-header { grid-template-columns: 1fr auto; }
+@container (max-width: 910px) {
+    .spectrum-header { grid-template-columns: 1fr auto auto; }
+    .spectrum-header .mirror { grid-column: 3; grid-row: 1; }
     #spectrum-range { grid-column: 1 / -1; }
-    #spectrum-range fieldset { grid-template-columns: minmax(0, 1fr) auto auto; }
+    #spectrum-range fieldset { grid-template-columns: minmax(0, 1fr) auto; }
 }
-@container (max-width: 580px) {
-    #spectrum-range fieldset { grid-template-columns: 1fr auto; }
-    .range-row { grid-column: 1 / -1; }
+@container (max-width: 510px) {
+    .spectrum-header { grid-template-columns: 1fr auto; }
+    .spectrum-header .mirror { grid-column: 2; }
+    #spectrum-range fieldset { grid-template-columns: minmax(0, 1fr); }
+    .spectrum-header label[for="source"] { grid-column: 1 / -1; }
 }
 @container (max-width: 360px) {
     .range-row { grid-template-columns: auto minmax(0, 1fr) auto; }

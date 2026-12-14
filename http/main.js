@@ -5,7 +5,7 @@ import { WindBarbPlot, profileFields } from "./wind-barbs.js";
 import { rows, columns, spacings } from "./spectrum-frame.mjs";
 import { localSave } from "./local-save.mjs";
 
-const reset = document.querySelector("#reset");
+const mirrorFields = document.querySelectorAll("[data-mirror]");
 const source = document.querySelector("#source");
 const spectrumRange = document.querySelector("#spectrum-range");
 const rangeLow = spectrumRange.elements.namedItem("low");
@@ -155,7 +155,9 @@ function channelSlots() {
             template.parentElement.append(clone);
             return clone;
         });
+        const mirrors = Object.fromEntries(Array.from(mirrorFields, (field) => [field.dataset.mirror, 480]));
         return { ranges: Array.from({ length: rows }, (_, index) => index * spacing),
+            mirrors, firstGate: (key) => Math.ceil(mirrors[key] / spacing),
             plots, pendingWind: [], pendingProfiles: [] };
     });
 }
@@ -187,6 +189,24 @@ function initializeStream() {
     const display = () => ({ source: Number(source.value), slot: activeSlot });
     const activeChannel = () => channels[activeSlot];
 
+    // 每个图页与门宽独立设置。仅在提交时改变显示，既有帧和历史保留完整数据。
+    for (const field of mirrorFields) {
+        field.title = "隐藏斜距小于此值的门，首个可见门归零。输入 0 显示全部。";
+        field.addEventListener("keydown", (event) => {
+            if (event.key === "Enter") field.blur();
+        });
+        field.addEventListener("change", () => {
+            const channel = activeChannel();
+            const key = field.dataset.mirror;
+            if (!field.reportValidity()) {
+                field.value = channel.mirrors[key];
+                return;
+            }
+            channel.mirrors[key] = field.valueAsNumber;
+            channel[key]?.setFirstGate(channel.firstGate(key));
+        });
+    }
+
     function showStatus(channel) {
         status.textContent = channel.latest
             ? `${channel.mesh.count} 帧 × ${rows} 门 · 帧序 ${channel.latest.header.frameSeq}`
@@ -202,13 +222,19 @@ function initializeStream() {
         for (const element of activeChannel().plots) element.hidden = true;
         activeSlot = slot;
         const channel = activeChannel();
+        for (const field of mirrorFields) {
+            field.max = channel.ranges.at(-2);
+            field.value = channel.mirrors[field.dataset.mirror];
+        }
         for (const element of channel.plots) element.hidden = false;
         if (!channel.mesh) {
             const [, wind, radial, barbs] = channel.plots;
             const { ranges } = channel;
             channel.mesh = new WindMesh(wind, ranges, historyCapacity, null, 1, formatTime);
             channel.radial = new RadialProfile(radial, ranges, { wind: [-90, 90], cnr: [-50, 50] });
-            channel.barbs = new WindBarbPlot(barbs, [ranges[0], ranges.at(-1)]);
+            channel.barbs = new WindBarbPlot(barbs, ranges);
+            for (const key of ["mesh", "radial", "barbs"])
+                channel[key].setFirstGate(channel.firstGate(key));
             for (const [time, data] of channel.pendingProfiles) channel.barbs.append(time, data);
             channel.pendingProfiles.length = 0;
         }
@@ -221,7 +247,6 @@ function initializeStream() {
     }
 
     gateWidth.addEventListener("change", () => selectChannel(Number(gateWidth.value)));
-    reset.addEventListener("click", () => activeChannel().spectrum?.reset());
     source.addEventListener("change", requestSpectrum);
     spectrumRange.addEventListener("input", () => rangeHigh.setCustomValidity(""));
     spectrumRange.addEventListener("submit", (event) => {
@@ -286,6 +311,7 @@ function initializeStream() {
         const channel = activeChannel();
         if (!channel.spectrum) {
             channel.spectrum = new SpectrumPlot(channel.plots[0], channel.ranges, frequency, [z]);
+            channel.spectrum.setFirstGate(channel.firstGate("spectrum"));
             channel.spectrum.setRange(...powerRange);
             spectrumRange.querySelector("fieldset").disabled = false;
         } else {
