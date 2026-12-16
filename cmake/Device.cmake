@@ -10,7 +10,7 @@ if(NOT TARGET Lidar::Algorithm)
 endif()
 if(NOT TARGET Lidar::TaskUI)
     FetchContent_Declare(lidar_chartcore
-        GIT_REPOSITORY https://github.com/Lateef-ZHOU/ChartCore.git
+        GIT_REPOSITORY https://github.com/Lateef-ZHOU/UICore.git
         GIT_TAG cd2f65f4a2c25c7c4aef57090a68a7f0e16cc2f2)
     FetchContent_Declare(lidar_familycore
         GIT_REPOSITORY https://github.com/Lateef-ZHOU/TaskCore.git
